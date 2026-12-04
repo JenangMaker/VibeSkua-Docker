@@ -53,6 +53,20 @@ public interface IScriptCombat
     bool Attack(string name);
 
     /// <summary>
+    /// Selects the monster with the specified <paramref name="id"/> as the target, like a click on it, without walking to it or attacking (Skua 1.x and upstream API).
+    /// </summary>
+    /// <param name="id">The id of the monster to select.</param>
+    /// <returns><see langword="true"/> if a monster was selected.</returns>
+    bool SelectMonster(int id);
+
+    /// <summary>
+    /// Selects the monster with the specified <paramref name="name"/> as the target, like a click on it, without walking to it or attacking (Skua 1.x and upstream API).
+    /// </summary>
+    /// <param name="name">Name of the monster to select ("*" for any).</param>
+    /// <returns><see langword="true"/> if a monster was selected.</returns>
+    bool SelectMonster(string name);
+
+    /// <summary>
     /// Attacks the player with specified <paramref name="name"/>. If not in PVP mode, this will only target the player, and not attack them.
     /// </summary>
     /// <param name="name">Name of the player to attack.</param>
