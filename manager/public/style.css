@@ -395,6 +395,15 @@ dialog:has(.wide) { width: min(1100px, calc(100vw - 32px)); }
 .bank-scroll { flex: 1; min-height: 120px; overflow-y: auto; overscroll-behavior: contain; border-top: 1px solid var(--border); padding-right: 4px; }
 .bank-item .bank-box { flex: none; width: 18px; height: 18px; margin: 0; }
 .bank-item.ticked { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+/* A Bank tab row: tick box, name and button on the first line; the chips wrap under them
+   across the whole row, so a narrow column or an item with many boosts stays short */
+.bank-scroll .bank-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px; row-gap: 3px; align-items: center; }
+.bank-scroll .bank-text { display: contents; }
+.bank-scroll .bank-box { grid-column: 1; grid-row: 1; }
+.bank-scroll .bank-name { grid-column: 2; grid-row: 1; }
+.bank-scroll .bank-item > button { grid-column: 3; grid-row: 1; }
+.bank-scroll .bank-tags { grid-column: 2 / 4; grid-row: 2; }
+.bank-scroll .bank-tags:empty { display: none; }
 .bank-bulk button.primary:disabled { background: transparent; border-color: var(--border); color: var(--muted); }
 .bank-item .tag { background: var(--panel-2); }
 .bank-worn { color: var(--accent); }
