@@ -19,9 +19,32 @@ namespace Skua.Linux;
 /// item (mi); each has file (sFile), link (sLink), type (sType), id and the
 /// item's name when it is in the inventory. Only the look is returned: the
 /// object also holds account details, which stay out.
+///
+/// AQW's cosmetics (transmog): an inventory item worn for its look only
+/// (bWear, Skua's Wearing) is drawn in its slot over the item really
+/// equipped there (bEquip), which keeps its stats. The game allows it for the
+/// weapon, helm, cape and armor (Avatar.initInventory's costume slots). For
+/// those four, equipped has the item really equipped and cosmetics the one
+/// worn for its look (null: none), so the viewer can draw either: it takes
+/// the cosmetic set as strCust*Name/File/Link (its Cosmetics button), as
+/// account.aq.com's character page passes it.
 /// </summary>
 public sealed partial class HostApi
 {
+    private static readonly (string Key, string Slot)[] CosmeticSlots =
+    {
+        ("co", "armor"), ("he", "helm"), ("ba", "cape"), ("Weapon", "weapon"),
+    };
+
+    private static object? LookItem(Skua.Core.Models.Items.InventoryItem? i) => i is null || ItemArt(i) is null ? null : new
+    {
+        id = i.ID,
+        name = i.Name,
+        file = i.FileLink,
+        link = i.FileName,
+        type = i.CategoryString,
+    };
+
     private static readonly (string Key, string Slot)[] LookSlots =
     {
         ("ar", "class"), ("co", "armor"), ("he", "helm"), ("ba", "cape"),
@@ -58,6 +81,16 @@ public sealed partial class HostApi
             };
         }
 
+        var equipped = new Dictionary<string, object?>();
+        var cosmetics = new Dictionary<string, object?>();
+        foreach (var (key, slot) in CosmeticSlots)
+        {
+            var real = items.FirstOrDefault(i => i.Equipped && i.ItemGroup == key);
+            var look = items.FirstOrDefault(i => i.Wearing && i.ItemGroup == key && i.ID != real?.ID);
+            equipped[slot] = LookItem(real);
+            cosmetics[slot] = LookItem(look);
+        }
+
         return new
         {
             name = bot.Player.Username,
@@ -79,6 +112,8 @@ public sealed partial class HostApi
             // when bits 0, 1 and 2 are set.
             ia1 = Get("ia1", 0L),
             slots,
+            equipped,
+            cosmetics,
         };
     }
 }

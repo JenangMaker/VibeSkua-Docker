@@ -2207,6 +2207,10 @@ $('#dlg-sopts').addEventListener('close', () => {
 
 const PREVIEW_SLOTS = [['ar', 'Class'], ['co', 'Armor'], ['he', 'Helm'], ['ba', 'Cape'], ['Weapon', 'Weapon'], ['pe', 'Pet'], ['mi', 'Ground']];
 const LOOK_SLOTS = { class: 'ar', armor: 'co', helm: 'he', cape: 'ba', weapon: 'Weapon', pet: 'pe', misc: 'mi' };
+// The slots AQW's cosmetics cover (/look's equipped and cosmetics), with the
+// viewer's names for them (strCust<Name>File and so on).
+const COSMETIC_SLOTS = { armor: 'co', helm: 'he', cape: 'ba', weapon: 'Weapon' };
+const COSMETIC_VIEWER = { co: 'Armor', he: 'Helm', ba: 'Cape', Weapon: 'Weapon' };
 const PREVIEW_SWF = '/game/gamefiles/etc/chardetail/characterB.swf?v=2';
 // The viewer builds its art URLs from its own (http://<host>/game/gamefiles/,
 // without the port): sent back to this server.
@@ -2233,14 +2237,16 @@ function openPreview(n) {
   if (existing?.dlg.open) { raiseDialog(existing.dlg); return; }
   if (existing) previewWindows.delete(n);
 
-  const win = { n, look: null, base: {}, cur: {}, items: [], bankLoaded: false, player: null, closed: false, drawTimer: null };
+  const win = { n, look: null, base: {}, cur: {}, cosm: {}, items: [], bankLoaded: false, player: null, closed: false, drawTimer: null };
   win.status = h('p', { class: 'muted small', role: 'status', text: 'Reading the look...' });
   win.stage = h('div', { class: 'preview-stage' });
   win.slots = h('ul', { class: 'preview-slots' });
   win.helm = h('input', { type: 'checkbox' });
   win.cape = h('input', { type: 'checkbox' });
   win.pet = h('input', { type: 'checkbox' });
-  for (const c of [win.helm, win.cape, win.pet]) c.addEventListener('change', () => drawPreviewSoon(win));
+  win.cosmetics = h('input', { type: 'checkbox', checked: true });
+  win.cosmeticsLabel = h('label', { class: 'check', title: "Give the viewer the cosmetics worn over the real gear: it starts with them, and its Cosmetics button switches to the real gear and back. Off: the real gear only.", hidden: true }, win.cosmetics, ' Cosmetics');
+  for (const c of [win.helm, win.cape, win.pet, win.cosmetics]) c.addEventListener('change', () => drawPreviewSoon(win));
   win.filter = h('select', { 'aria-label': 'Slot' }, h('option', { value: '', text: 'All slots' }), ...PREVIEW_SLOTS.map(([k, label]) => h('option', { value: k, text: label })));
   win.search = h('input', { type: 'search', placeholder: 'Search items', 'aria-label': 'Search items' });
   win.list = h('ul', { class: 'preview-items' });
@@ -2257,6 +2263,7 @@ function openPreview(n) {
         h('label', { class: 'check', title: 'Show the helm' }, win.helm, ' Helm'),
         h('label', { class: 'check', title: 'Show the cape' }, win.cape, ' Cape'),
         h('label', { class: 'check', title: 'Show the pet' }, win.pet, ' Pet'),
+        win.cosmeticsLabel,
         h('div', { class: 'spacer' }),
         reset, reload, close),
       win.status,
@@ -2301,6 +2308,18 @@ async function loadPreview(win) {
       const s = look.slots?.[slot];
       win.base[key] = s ? previewArt(s, s.name || `(${slot})`, s.id, 'worn') : null;
     }
+    // AQW's cosmetics: an item worn for its look over the one really equipped
+    // (VibeSkua's /look says which; slots has the drawn art, the cosmetic's).
+    // The base is the real gear; the cosmetics go to the viewer apart.
+    win.cosm = {};
+    if (look.equipped) {
+      for (const [slot, key] of Object.entries(COSMETIC_SLOTS)) {
+        const e = look.equipped[slot], c = look.cosmetics?.[slot];
+        win.base[key] = e ? previewArt(e, e.name, e.id, 'worn') : null;
+        win.cosm[key] = c ? previewArt(c, c.name, c.id, 'cosmetic') : null;
+      }
+    }
+    win.cosmeticsLabel.hidden = !Object.values(win.cosm).some(Boolean);
     win.cur = { ...win.base };
     const ia1 = Number(look.ia1) || 0;
     win.cape.checked = !(ia1 & 1);
@@ -2348,7 +2367,8 @@ function renderPreviewSlots(win) {
       h('span', { class: 'muted', text: label }),
       h('span', { class: 'preview-name', text: byClass ? 'None (shows the class)' : cur?.name || 'None', title: cur?.name || '' }),
       changed ? h('span', { class: 'preview-tag', text: byClass ? 'hidden' : cur?.source === 'bank' ? 'from bank' : 'trying' }) : null,
-      changed ? h('button', { type: 'button', class: 'small ghost', title: 'Back to what is worn', onclick: () => { win.cur[key] = win.base[key]; renderPreviewSlots(win); drawPreviewSoon(win); } }, 'Undo') : null);
+      changed ? h('button', { type: 'button', class: 'small ghost', title: 'Back to what is worn', onclick: () => { win.cur[key] = win.base[key]; renderPreviewSlots(win); drawPreviewSoon(win); } }, 'Undo') : null,
+      win.cosm[key] ? h('span', { class: 'preview-cosm', text: `Cosmetic: ${win.cosm[key].name}${changed ? ' (not shown while trying)' : ''}`, title: 'Worn for its look over the real item' }) : null);
   }));
   const tried = PREVIEW_SLOTS.filter(([key]) => previewChanged(win, key) && win.cur[key]?.source === 'inventory');
   win.equipBtn.disabled = tried.length === 0;
@@ -2372,6 +2392,7 @@ function renderPreviewItems(win) {
           h('span', { class: 'muted preview-slot', text: label[i.art.group] }),
           h('span', { class: 'preview-name', text: i.name }),
           worn ? h('span', { class: 'preview-tag', text: 'worn' }) : null,
+          win.cosm[i.art.group]?.id === i.id ? h('span', { class: 'preview-tag', text: 'cosmetic' }) : null,
           i.source === 'bank' ? h('span', { class: 'preview-tag', text: 'bank' }) : null,
           i.member ? h('span', { class: 'preview-tag', text: 'member' }) : null));
     }),
@@ -2414,6 +2435,17 @@ function previewFlashvars(win) {
   };
   // The viewer loads a ground item whenever its file is given.
   if (c.mi) Object.assign(fv, { strMiscFile: c.mi.file, strMiscLink: c.mi.link, strMiscName: c.mi.name });
+  // The cosmetics, as account.aq.com's character page passes them: the viewer
+  // starts with them and its Cosmetics button switches to the real gear. Not
+  // for a slot with an item tried on, so the tried item shows.
+  if (win.cosmetics.checked) {
+    for (const [key, name] of Object.entries(COSMETIC_VIEWER)) {
+      const x = win.cosm[key];
+      if (!x || previewChanged(win, key)) continue;
+      Object.assign(fv, { [`strCust${name}Name`]: x.name, [`strCust${name}File`]: x.file, [`strCust${name}Link`]: x.link || '' });
+      if (key === 'Weapon') fv.strCustWeaponType = x.type || '';
+    }
+  }
   return new URLSearchParams(Object.entries(fv).map(([k, v]) => [k, String(v ?? '')])).toString();
 }
 
