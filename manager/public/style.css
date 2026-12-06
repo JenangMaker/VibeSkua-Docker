@@ -655,3 +655,7 @@ button.ms-arrow::after { content: ''; position: absolute; left: 50%; top: 50%; w
 .ms-menu li { padding: 8px 12px; cursor: pointer; font-size: 14px; }
 .ms-menu li.active { background: color-mix(in srgb, var(--accent) 18%, transparent); }
 .ms-menu li.ms-none { color: var(--muted); cursor: default; text-align: center; }
+
+/* Inventory tab: Wear as cosmetic and Equip side by side, wrapping on a narrow row. */
+.inv-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; flex: none; max-width: 55%; }
+.tag.inv-cosmetic { color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }

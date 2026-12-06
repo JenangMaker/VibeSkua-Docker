@@ -15,6 +15,15 @@ namespace Skua.Linux;
 ///                            each item: its slot, and whether it can be
 ///                            equipped or unequipped (or why not)
 ///   POST /inventory/equip    body {"id": 123, "equip": true|false}
+///   POST /inventory/wear     body {"id": 123, "wear": true|false}: wear the
+///                            item as a cosmetic, or take the cosmetic off
+///
+/// Cosmetics (AQW's transmog): an armor, helm, cape or weapon worn for its
+/// look only (bWear, Skua's Wearing), drawn over the item really equipped in
+/// that slot, which keeps its stats. The game's inventory sends wearItem with
+/// the item id (its Show button; member items need membership) and
+/// unwearItem with the slot (Hide), once every 1.5 s; the server's reply sets
+/// the flag, which is what the wear here waits for.
 ///
 /// The rules are the game's own (Game.toggleItemEquip and the inventory
 /// panel, LPFLayoutInvShopEnh): what can be equipped is class, weapon, helm
@@ -111,6 +120,86 @@ public sealed partial class HostApi
         };
     }
 
+    private static readonly SemaphoreSlim WearGate = new(1, 1);
+    private static DateTime _lastWear;
+
+    private async Task<object> InventoryWear(HttpListenerRequest request)
+    {
+        if (InventoryUnavailable() is { } error)
+            return error;
+        if (services.GetRequiredService<IScriptManager>().ScriptRunning)
+            return new { error = "stop the script first" };
+
+        WearInput? input;
+        using (var reader = new StreamReader(request.InputStream, request.ContentEncoding))
+        {
+            try { input = JsonSerializer.Deserialize<WearInput>(await reader.ReadToEndAsync(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true }); }
+            catch (JsonException e) { return new { error = $"bad JSON: {e.Message}" }; }
+        }
+        if (input is null || input.Id <= 0 || input.Wear is null)
+            return new { error = "send {\"id\": <item id>, \"wear\": true or false}" };
+
+        var bot = services.GetRequiredService<IScriptInterface>();
+        var item = bot.Inventory.Items.FirstOrDefault(i => i.ID == input.Id);
+        if (item is null)
+            return new { error = "that item is not in the inventory" };
+        if (bot.Player.InCombat)
+            return new { error = "not in combat" };
+        bool wear = input.Wear.Value;
+        var (canWear, canUnwear, why) = CosmeticRules(bot, item);
+        if (wear && !canWear || !wear && !canUnwear)
+            return new { error = why ?? $"{item.Name} cannot be {(wear ? "worn as a cosmetic" : "taken off as a cosmetic")}" };
+
+        await WearGate.WaitAsync();
+        try
+        {
+            // The game's own cooldown for both requests.
+            var wait = _lastWear.AddMilliseconds(1600) - DateTime.UtcNow;
+            if (wait > TimeSpan.Zero)
+                await Task.Delay(wait);
+            _lastWear = DateTime.UtcNow;
+            bool done = await Task.Run(() =>
+            {
+                string room = bot.Flash.GetGameObject("world.curRoom") ?? "1";
+                string arg = wear ? item.ID.ToString() : item.ItemGroup;
+                bot.Flash.CallGameFunction("sfc.sendString", $"%xt%zm%{(wear ? "wearItem" : "unwearItem")}%{room}%{arg}%");
+                for (int waited = 0; waited < 5000; waited += 200)
+                {
+                    Thread.Sleep(200);
+                    if (bot.Inventory.Items.FirstOrDefault(i => i.ID == item.ID)?.Wearing == wear)
+                        return true;
+                }
+                return false;
+            });
+            string verb = wear ? "worn as a cosmetic" : "no longer worn as a cosmetic";
+            return new
+            {
+                done,
+                message = done ? $"{item.Name} {verb}" : $"{item.Name} was not {verb} (the game did not confirm it)",
+                state = InventoryState(bot),
+            };
+        }
+        finally
+        {
+            WearGate.Release();
+        }
+    }
+
+    /// <summary>Whether the item can be worn as a cosmetic now, or taken off
+    /// as one, and if not, why.</summary>
+    private static (bool CanWear, bool CanUnwear, string? Why) CosmeticRules(IScriptInterface bot, InventoryItem i)
+    {
+        if (i.ItemGroup is not ("co" or "he" or "ba" or "Weapon"))
+            return (false, false, null);
+        if (i.Wearing)
+            return (false, true, null);
+        if (i.Equipped)
+            return (false, false, "equipped: it shows when the slot has no cosmetic");
+        if (i.Upgrade && !bot.Player.IsMember)
+            return (false, false, "a member item");
+        return (true, false, null);
+    }
+
     private object? InventoryUnavailable()
     {
         var player = services.GetRequiredService<IScriptPlayer>();
@@ -132,6 +221,7 @@ public sealed partial class HostApi
             items = items.Select(i =>
             {
                 var (canEquip, canUnequip, why) = EquipRules(bot, i);
+                var (canWear, canUnwear, wearWhy) = CosmeticRules(bot, i);
                 return new
                 {
                     id = i.ID,
@@ -143,6 +233,7 @@ public sealed partial class HostApi
                     ac = i.Coins,
                     member = i.Upgrade,
                     equipped = i.Equipped,
+                    cosmetic = i.Wearing,
                     enhancement = i.EnhancementLevel > 0 ? EnhancementName(i.EnhancementPatternID) : null,
                     level = i.EnhancementLevel,
                     proc = ProcName(i.ProcID),
@@ -151,6 +242,9 @@ public sealed partial class HostApi
                     canEquip,
                     canUnequip,
                     why,
+                    canWear,
+                    canUnwear,
+                    wearWhy,
                 };
             }).ToList(),
         };
@@ -216,4 +310,5 @@ public sealed partial class HostApi
     }
 
     private sealed record EquipInput(int Id, bool? Equip);
+    private sealed record WearInput(int Id, bool? Wear);
 }

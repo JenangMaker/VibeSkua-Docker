@@ -1499,6 +1499,7 @@ function renderInventory() {
       item.category && item.category !== item.slot ? h('span', { class: 'tag', text: item.category }) : null,
       item.ac ? h('span', { class: 'tag', text: 'AC' }) : null,
       item.member ? h('span', { class: 'tag', text: 'Member' }) : null,
+      item.cosmetic ? h('span', { class: 'tag inv-cosmetic', text: 'Cosmetic', title: 'Worn for its look over the item equipped in this slot' }) : null,
       ...enhancementChips(item),
     ];
     let button = null;
@@ -1510,19 +1511,35 @@ function renderInventory() {
         equip ? 'Equip' : 'Unequip');
       button.addEventListener('click', () => equipInventoryItem(item, equip));
     }
+    // AQW's cosmetics: an armor, helm, cape or weapon worn for its look only
+    // (VibeSkua's canWear / canUnwear; older images send neither).
+    let wear = null;
+    if (item.canWear || item.canUnwear || (item.wearWhy && !item.equipped)) {
+      const on = !item.cosmetic;
+      const allowed = on ? item.canWear : item.canUnwear;
+      const blocked = !allowed ? (item.wearWhy || 'Not possible') : d.inCombat ? 'Not in combat' : '';
+      wear = h('button', {
+        type: 'button', class: 'small', disabled: Boolean(blocked),
+        title: blocked || (on
+          ? `Wear ${item.name} for its look over what is equipped in its slot (the equipped item keeps its stats)`
+          : `Stop wearing ${item.name} as a cosmetic: the equipped item shows again`),
+      }, on ? 'Wear as cosmetic' : 'Remove cosmetic');
+      wear.addEventListener('click', () => wearInventoryItem(item, on));
+    }
     return h('li', { class: 'bank-item' },
       h('div', { class: 'bank-text' },
         h('span', { class: 'bank-name', text: item.maxStack > 1 ? `${item.name} x${item.quantity}` : item.name, title: item.name }),
         h('span', { class: 'bank-tags' }, tags),
         !item.equipped && !item.canEquip && item.why ? h('span', { class: 'muted small', text: item.why }) : null),
-      button);
+      wear || button ? h('span', { class: 'inv-buttons' }, wear, button) : null);
   };
   const lists = () => {
-    const worn = d.items.filter(i => i.equipped).sort((a, b) => order(a) - order(b));
-    const rest = d.items.filter(i => !i.equipped && shows(i)).sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name));
+    const worn = d.items.filter(i => i.equipped || i.cosmetic)
+      .sort((a, b) => order(a) - order(b) || Number(Boolean(a.cosmetic)) - Number(Boolean(b.cosmetic)));
+    const rest = d.items.filter(i => !i.equipped && !i.cosmetic && shows(i)).sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name));
     return h('div', { class: 'bank-cols' },
       h('section', { class: 'bank-col' },
-        h('h3', { text: 'Equipped' }),
+        h('h3', { text: 'Equipped and cosmetics' }),
         worn.length ? h('ul', { class: 'bank-list' }, worn.map(row)) : h('p', { class: 'muted small', text: 'Nothing equipped.' })),
       h('section', { class: 'bank-col' },
         h('h3', {}, 'Other items ', h('span', { class: 'muted', text: `${d.used}/${d.slots} slots` })),
@@ -1552,6 +1569,25 @@ async function equipInventoryItem(item, equip) {
     if (result.state) { cboInv = result.state; renderInventory(); }
   } catch (e) {
     if (e.status !== 401 && cboTab === n) $('#cbo-error').textContent = e.message;
+  }
+}
+
+async function wearInventoryItem(item, wear) {
+  const n = cboTab;
+  if (n === null) return;
+  $('#cbo-error').textContent = '';
+  try {
+    const result = await api('POST', `/api/tabs/${n}/api/inventory/wear`, { id: item.id, wear });
+    if (cboTab !== n) return;
+    if (result.error) { $('#cbo-error').textContent = result.error; return; }
+    toast(`Tab ${n}: ${result.message}`, !result.done);
+    if (result.state) { cboInv = result.state; renderInventory(); }
+    // An open Preview of this tab draws the new look.
+    const win = previewWindows.get(n);
+    if (win && !win.closed) loadPreview(win);
+  } catch (e) {
+    if (cboTab !== n || e.status === 401) return;
+    $('#cbo-error').textContent = e.status === 404 ? 'Needs a newer VibeSkua image (with POST /inventory/wear).' : e.message;
   }
 }
 
@@ -2253,6 +2289,7 @@ function openPreview(n) {
   for (const el of [win.filter, win.search]) el.addEventListener('input', () => renderPreviewItems(win));
   win.bankBtn = h('button', { type: 'button', class: 'small', title: "Add the bank's items to the list (reading the bank opens the game's bank window once if it was not read yet)", onclick: () => loadPreviewBank(win) }, 'Add bank items');
   win.equipBtn = h('button', { type: 'button', class: 'small primary', title: 'Equip the inventory items tried on (the game refuses while a script runs or in combat)', onclick: () => equipPreview(win) }, 'Equip tried items');
+  win.wearBtn = h('button', { type: 'button', class: 'small', title: 'Wear the armor, helm, cape and weapon tried on as cosmetics: their look over what stays equipped (inventory items; not while a script runs or in combat)', onclick: () => wearPreview(win) }, 'Wear tried as cosmetics');
   const reset = h('button', { type: 'button', class: 'small', title: 'Back to what the character wears now', onclick: () => { win.cur = { ...win.base }; renderPreviewSlots(win); drawPreviewSoon(win); } }, 'Reset');
   const reload = h('button', { type: 'button', class: 'small', title: 'Read the look and inventory again', onclick: () => loadPreview(win) }, 'Reload');
   const close = h('button', { type: 'button', class: 'ghost' }, 'Close');
@@ -2271,7 +2308,7 @@ function openPreview(n) {
         win.stage,
         h('div', { class: 'preview-side' },
           win.slots,
-          h('div', { class: 'preview-actions' }, win.equipBtn),
+          h('div', { class: 'preview-actions' }, win.equipBtn, win.wearBtn),
           h('div', { class: 'preview-tools' }, win.filter, win.search, win.bankBtn),
           win.list))));
   close.addEventListener('click', () => win.dlg.close());
@@ -2372,6 +2409,7 @@ function renderPreviewSlots(win) {
   }));
   const tried = PREVIEW_SLOTS.filter(([key]) => previewChanged(win, key) && win.cur[key]?.source === 'inventory');
   win.equipBtn.disabled = tried.length === 0;
+  win.wearBtn.disabled = previewWearable(win).length === 0;
 }
 
 function renderPreviewItems(win) {
@@ -2489,6 +2527,35 @@ async function equipPreview(win) {
   }
   if (bank.length) toast(`${bank.map(k => win.cur[k].name).join(', ')}: in the bank; move ${bank.length > 1 ? 'them' : 'it'} to the inventory to equip`, true);
   if (done && !win.closed) loadPreview(win);
+}
+
+// The tried inventory items AQW lets be worn as cosmetics (armor, helm, cape, weapon).
+const previewWearable = win => Object.values(COSMETIC_SLOTS)
+  .filter(key => previewChanged(win, key) && win.cur[key]?.source === 'inventory' && win.cur[key].id);
+
+// Wears the tried items as cosmetics (POST /inventory/wear), one by one: the
+// game takes one every 1.5 s, which VibeSkua waits out.
+async function wearPreview(win) {
+  const keys = previewWearable(win);
+  if (!keys.length) return;
+  win.wearBtn.disabled = true;
+  let done = 0;
+  for (const key of keys) {
+    const item = win.cur[key];
+    let r;
+    try { r = await api('POST', `/api/tabs/${win.n}/api/inventory/wear`, { id: item.id, wear: true }); }
+    catch (e) {
+      if (e.status !== 401) toast(e.status === 404 ? 'Needs a newer VibeSkua image (with POST /inventory/wear)' : `${item.name}: ${e.message}`, true);
+      break;
+    }
+    if (r?.error) { toast(`${item.name}: ${r.error}`, true); break; }
+    toast(r.message, !r.done);
+    if (!r.done) break;
+    done++;
+  }
+  // The Inventory tab's copy is stale now: read again when shown.
+  if (done && cboTab === win.n) cboInv = null;
+  if (!win.closed) { if (done) loadPreview(win); else renderPreviewSlots(win); }
 }
 
 // ---- log dialogs -----------------------------------------------------------------
