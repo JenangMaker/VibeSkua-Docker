@@ -377,6 +377,17 @@ dialog:has(.wide) { width: min(820px, calc(100vw - 32px)); }
 .bank-text { flex: 1; min-width: 0; display: grid; gap: 2px; }
 .bank-name { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bank-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+/* Bank tab: each side searches, scrolls and ticks on its own */
+.bank-col { display: flex; flex-direction: column; gap: 6px; }
+.bank-col > input[type=search] { width: 100%; }
+.bank-bulk { display: flex; align-items: center; gap: 8px; min-height: 30px; }
+.bank-bulk label.check { flex: 1; min-width: 0; gap: 6px; }
+.bank-bulk input[type=checkbox] { width: 18px; height: 18px; flex: none; }
+.bank-count { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bank-scroll { height: min(48vh, 440px); overflow-y: auto; overscroll-behavior: contain; border-top: 1px solid var(--border); padding-right: 4px; }
+.bank-item .bank-box { flex: none; width: 18px; height: 18px; margin: 0; }
+.bank-item.ticked { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.bank-bulk button.primary:disabled { background: transparent; border-color: var(--border); color: var(--muted); }
 .bank-item .tag { background: var(--panel-2); }
 .bank-worn { color: var(--accent); }
 /* Enhancement chips: one hue per kind, tinted background in both themes. */
@@ -548,6 +559,7 @@ dialog:has(.wide) { width: min(820px, calc(100vw - 32px)); }
   .sopt { flex-wrap: wrap; }
   .cbo-roles { grid-template-columns: 1fr; }
   .bank-cols { grid-template-columns: 1fr; }
+  .bank-scroll { height: 42vh; }
   .smode-row { flex-wrap: wrap; overflow-x: visible; }
   .smode-tab { padding: 6px 8px; }
   .sopt select, .sopt input[type=text], .sopt input[type=number] { width: 100%; }

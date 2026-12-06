@@ -1537,17 +1537,24 @@ async function equipInventoryItem(item, equip) {
 }
 
 // ---- Bank tab (GET /bank, POST /bank/move: VibeSkua after 1.3.0) ------------------
-// The account's bank and inventory side by side, filtered by name, AC or not
-// and category; each item moves with one click. The bank is read when the tab
-// opens (VibeSkua loads it from the game the first time) and on Reload.
+// The account's bank and inventory side by side. The AC and category filters
+// apply to both; each side has its own search, its own scrolling list and its
+// own selection. An item moves with its button, or several at once: tick
+// them (shift-click ticks a range) and press Move. VibeSkua moves one item a
+// request, so a group is sent one after another and stops at the first
+// refusal. The bank is read when the tab opens (VibeSkua loads it from the
+// game the first time) and on Reload.
 // VibeSkua refuses a move while a script runs, for an equipped item, or into
 // a full side.
-let cboBank = null, cboBankPane = null, cboBankBusy = false;
-const bankFilter = { text: '', kind: 'all', category: '' };
+let cboBank = null, cboBankPane = null, cboBankBusy = false, cboBankMoving = false;
+const bankFilter = { kind: 'all', category: '', text: { bank: '', inventory: '' } };
+// Ticked item ids per side, and the last row clicked (for shift ranges)
+const bankSel = { bank: new Set(), inventory: new Set() };
+const bankAnchor = { bank: null, inventory: null };
 
 async function loadBank(reload) {
   const n = cboTab;
-  if (cboBankBusy || n === null) return;
+  if (cboBankBusy || cboBankMoving || n === null) return;
   cboBankBusy = true;
   cboBankPane.replaceChildren(h('p', { class: 'muted loading', text: reload ? 'Reloading the bank...' : 'Loading the bank from the game...' }));
   try {
@@ -1569,8 +1576,15 @@ function renderBank() {
   const all = [...d.bank.items, ...d.inventory.items];
   const categories = groupOptions(all);
   if (bankFilter.category && !categories.includes(bankFilter.category)) bankFilter.category = '';
+  // A ticked item that moved or went away is no longer ticked.
+  for (const side of ['bank', 'inventory']) {
+    const ids = new Set(d[side].items.filter(i => !i.equipped).map(i => i.id));
+    for (const id of bankSel[side]) if (!ids.has(id)) bankSel[side].delete(id);
+  }
+  // Keep each list where it was scrolled to across a redraw (after a move).
+  const scrolled = {};
+  for (const el of cboBankPane.querySelectorAll('.bank-scroll')) scrolled[el.dataset.side] = el.scrollTop;
 
-  const search = h('input', { type: 'search', placeholder: 'Search items', 'aria-label': 'Search items', value: bankFilter.text, spellcheck: 'false', autocomplete: 'off' });
   const kind = h('select', { 'aria-label': 'AC or not' },
     [['all', 'AC and non-AC'], ['ac', 'AC only'], ['nonac', 'Non-AC only']].map(([v, text]) => h('option', { value: v, text })));
   kind.value = bankFilter.kind;
@@ -1580,74 +1594,175 @@ function renderBank() {
   const reload = h('button', { type: 'button', class: 'small', title: 'Read the bank from the game again' }, 'Reload');
   reload.addEventListener('click', () => loadBank(true));
 
-  const shows = item => {
-    if (bankFilter.text && !item.name.toLowerCase().includes(bankFilter.text.toLowerCase())) return false;
+  const shows = (item, side) => {
+    const text = bankFilter.text[side].toLowerCase();
+    if (text && !item.name.toLowerCase().includes(text)) return false;
     if (bankFilter.kind === 'ac' && !item.ac) return false;
     if (bankFilter.kind === 'nonac' && item.ac) return false;
     return !bankFilter.category || itemGroup(item) === bankFilter.category;
   };
-  const bankFull = d.bank.used >= d.bank.slots;
-  const invFull = d.inventory.used >= d.inventory.slots;
-
-  const row = (item, to) => {
-    const tags = [
-      item.category ? h('span', { class: 'tag', text: item.category }) : null,
-      item.ac ? h('span', { class: 'tag', text: 'AC' }) : null,
-      item.member ? h('span', { class: 'tag', text: 'Member' }) : null,
-      ...enhancementChips(item),
-      item.equipped ? h('span', { class: 'tag bank-worn', text: 'Equipped' }) : null,
-    ];
-    let button = null;
-    if (!item.equipped) {
-      const blocked = to === 'inventory' ? (invFull ? 'The inventory is full' : '') : (bankFull && !item.ac ? 'The bank is full (AC items still fit)' : '');
-      button = h('button', { type: 'button', class: 'small', disabled: Boolean(blocked), title: blocked || `Move ${item.name} to the ${to}` },
-        to === 'bank' ? 'To bank' : 'To inventory');
-      button.addEventListener('click', () => moveBankItem(item, to));
-    }
-    return h('li', { class: 'bank-item' },
-      h('div', { class: 'bank-text' },
-        h('span', { class: 'bank-name', text: item.maxStack > 1 ? `${item.name} x${item.quantity}` : item.name, title: item.name }),
-        h('span', { class: 'bank-tags' }, tags)),
-      button);
+  // Why nothing more can go to that side now ('' when there is room), and how
+  // many of these items would fit: the inventory needs a slot for each, the
+  // bank only for non-AC items.
+  const room = (to, items) => {
+    const s = d[to];
+    const free = Math.max(0, s.slots - s.used);
+    const need = to === 'inventory' ? items.length : items.filter(i => !i.ac).length;
+    if (need <= free) return '';
+    if (to === 'inventory') return free ? `The inventory has ${free} free slot${free === 1 ? '' : 's'}` : 'The inventory is full';
+    return free ? `The bank has ${free} free slot${free === 1 ? '' : 's'} for non-AC items` : 'The bank is full (AC items still fit)';
   };
-  const column = (title, side, to, note) => {
-    const items = side.items.filter(shows).sort((a, b) => a.name.localeCompare(b.name));
+
+  const column = (title, from, to, note) => {
+    const sel = bankSel[from];
+    const search = h('input', { type: 'search', placeholder: `Search the ${from}`, 'aria-label': `Search the ${from}`, value: bankFilter.text[from], spellcheck: 'false', autocomplete: 'off' });
+    const all = h('input', { type: 'checkbox', 'aria-label': `Tick every shown ${from} item` });
+    const move = h('button', { type: 'button', class: 'small primary' });
+    const clear = h('button', { type: 'button', class: 'small', title: 'Untick all' }, 'Clear');
+    const count = h('span', { class: 'muted small bank-count' });
+    const scroll = h('div', { class: 'bank-scroll', 'data-side': from });
+    let shown = [];
+
+    // The tick-all box, the count and the Move button follow the selection.
+    const sync = () => {
+      const movable = shown.filter(i => !i.equipped);
+      const ticked = movable.filter(i => sel.has(i.id)).length;
+      all.checked = movable.length > 0 && ticked === movable.length;
+      all.indeterminate = ticked > 0 && ticked < movable.length;
+      all.disabled = movable.length === 0 || cboBankMoving;
+      const picked = d[from].items.filter(i => sel.has(i.id));
+      const hidden = picked.length - ticked;
+      count.textContent = `${shown.length} shown` + (picked.length ? `, ${picked.length} ticked${hidden ? ` (${hidden} hidden by filters)` : ''}` : '');
+      const blocked = picked.length ? room(to, picked) : '';
+      move.textContent = `Move ${picked.length || ''} to ${to}`.replace('  ', ' ');
+      move.disabled = !picked.length || Boolean(blocked) || cboBankMoving;
+      move.title = blocked || (picked.length ? `Move the ${picked.length} ticked item${picked.length === 1 ? '' : 's'} to the ${to}` : 'Tick items first');
+      clear.disabled = !picked.length || cboBankMoving;
+    };
+
+    const row = (item, index) => {
+      const tags = [
+        item.category ? h('span', { class: 'tag', text: item.category }) : null,
+        item.ac ? h('span', { class: 'tag', text: 'AC' }) : null,
+        item.member ? h('span', { class: 'tag', text: 'Member' }) : null,
+        ...enhancementChips(item),
+        item.equipped ? h('span', { class: 'tag bank-worn', text: 'Equipped' }) : null,
+      ];
+      let box = null, button = null;
+      if (item.equipped) {
+        box = h('span', { class: 'bank-box' });
+      } else {
+        box = h('input', { type: 'checkbox', class: 'bank-box', 'aria-label': `Tick ${item.name}`, disabled: cboBankMoving });
+        box.checked = sel.has(item.id);
+        box.addEventListener('click', e => {
+          // Shift-click sets every shown row from the last clicked one to this one alike.
+          const anchor = bankAnchor[from];
+          if (e.shiftKey && anchor !== null && anchor < shown.length) {
+            const [a, b] = anchor < index ? [anchor, index] : [index, anchor];
+            for (const i of shown.slice(a, b + 1)) if (!i.equipped) box.checked ? sel.add(i.id) : sel.delete(i.id);
+            for (const el of scroll.querySelectorAll('input.bank-box')) el.checked = sel.has(shown[Number(el.dataset.idx)].id);
+          } else {
+            box.checked ? sel.add(item.id) : sel.delete(item.id);
+          }
+          bankAnchor[from] = index;
+          sync();
+        });
+        box.dataset.idx = index;
+        const blocked = room(to, [item]);
+        button = h('button', { type: 'button', class: 'small', disabled: Boolean(blocked) || cboBankMoving, title: blocked || `Move ${item.name} to the ${to}` },
+          to === 'bank' ? 'To bank' : 'To inventory');
+        button.addEventListener('click', () => moveBankItems([item], to));
+      }
+      return h('li', { class: 'bank-item' + (sel.has(item.id) ? ' ticked' : '') },
+        box,
+        h('div', { class: 'bank-text' },
+          h('span', { class: 'bank-name', text: item.maxStack > 1 ? `${item.name} x${item.quantity}` : item.name, title: item.name }),
+          h('span', { class: 'bank-tags' }, tags)),
+        button);
+    };
+
+    // Redraws this side's list only, so its search box keeps focus.
+    const relist = () => {
+      shown = d[from].items.filter(i => shows(i, from)).sort((a, b) => a.name.localeCompare(b.name));
+      bankAnchor[from] = null;
+      scroll.replaceChildren(shown.length
+        ? h('ul', { class: 'bank-list' }, shown.map(row))
+        : h('p', { class: 'muted small', text: d[from].items.length ? 'Nothing matches the filters.' : 'Empty.' }));
+      sync();
+    };
+    // A ticked row is marked (after the box's own handler, which may tick a range).
+    scroll.addEventListener('click', () => {
+      for (const el of scroll.querySelectorAll('input.bank-box')) el.closest('.bank-item').classList.toggle('ticked', el.checked);
+    });
+
+    search.addEventListener('input', () => { bankFilter.text[from] = search.value.trim(); relist(); });
+    all.addEventListener('change', () => {
+      for (const i of shown) if (!i.equipped) all.checked ? sel.add(i.id) : sel.delete(i.id);
+      relist();
+    });
+    clear.addEventListener('click', () => { sel.clear(); relist(); });
+    move.addEventListener('click', () => moveBankItems(d[from].items.filter(i => sel.has(i.id)), to));
+    column.relists.push(relist);
+    relist();
+
     return h('section', { class: 'bank-col' },
-      h('h3', {}, `${title} `, h('span', { class: 'muted', text: `${side.used}/${side.slots} slots${note}` })),
-      items.length
-        ? h('ul', { class: 'bank-list' }, items.map(i => row(i, to)))
-        : h('p', { class: 'muted small', text: side.items.length ? 'Nothing matches the filters.' : 'Empty.' }));
+      h('h3', {}, `${title} `, h('span', { class: 'muted', text: `${d[from].used}/${d[from].slots} slots${note}` })),
+      search,
+      h('div', { class: 'bank-bulk' }, h('label', { class: 'check' }, all, count), clear, move),
+      scroll);
   };
+  column.relists = [];
 
-  const lists = () => h('div', { class: 'bank-cols' },
-    column('Bank', d.bank, 'inventory', ', AC items take none'),
-    column('Inventory', d.inventory, 'bank', ''));
-  // A filter change redraws the two lists only, so the search box keeps focus.
-  const relist = () => cboBankPane.querySelector('.bank-cols').replaceWith(lists());
-  search.addEventListener('input', () => { bankFilter.text = search.value.trim(); relist(); });
-  kind.addEventListener('change', () => { bankFilter.kind = kind.value; relist(); });
-  category.addEventListener('change', () => { bankFilter.category = category.value; relist(); });
+  const cols = h('div', { class: 'bank-cols' },
+    column('Bank', 'bank', 'inventory', ', AC items take none'),
+    column('Inventory', 'inventory', 'bank', ''));
+  const relistBoth = () => { for (const f of column.relists) f(); };
+  kind.addEventListener('change', () => { bankFilter.kind = kind.value; relistBoth(); });
+  category.addEventListener('change', () => { bankFilter.category = category.value; relistBoth(); });
 
   cboBankPane.replaceChildren(
-    h('div', { class: 'bank-head' }, search, kind, category, reload),
-    h('p', { class: 'muted small', text: 'Moves apply at once, through the logged-in tab. Stop its script first; equipped items stay where they are.' }),
-    lists());
+    h('div', { class: 'bank-head' }, kind, category, reload),
+    h('p', { class: 'muted small', text: 'Moves apply at once, through the logged-in tab. Stop its script first; equipped items stay where they are. Tick several items (shift-click for a range) to move them together.' }),
+    cols);
+  for (const el of cboBankPane.querySelectorAll('.bank-scroll')) el.scrollTop = scrolled[el.dataset.side] || 0;
 }
 
-async function moveBankItem(item, to) {
+// Moves the items one by one (VibeSkua takes one a request) and stops at the
+// first refusal or error. The lists redraw after each move, with progress.
+async function moveBankItems(items, to) {
   const n = cboTab;
-  if (n === null) return;
+  if (n === null || cboBankMoving || !items.length) return;
   $('#cbo-error').textContent = '';
+  cboBankMoving = true;
+  let moved = 0, failed = '';
   try {
-    const result = await api('POST', `/api/tabs/${n}/api/bank/move`, { id: item.id, to });
-    if (cboTab !== n) return;
-    if (result.error) { $('#cbo-error').textContent = result.error; return; }
-    toast(`Tab ${n}: ${result.message}`, !result.moved);
-    cboInv = null; // the inventory tab reads again when opened
-    if (result.state) { cboBank = result.state; renderBank(); }
-  } catch (e) {
-    if (e.status !== 401 && cboTab === n) $('#cbo-error').textContent = e.message;
+    for (const [k, item] of items.entries()) {
+      if (items.length > 1) $('#cbo-error').textContent = '';
+      const status = cboBankPane.querySelector('.bank-progress') || cboBankPane.insertBefore(h('p', { class: 'muted small bank-progress' }), cboBankPane.querySelector('.bank-cols'));
+      status.textContent = items.length > 1 ? `Moving ${k + 1} of ${items.length} to the ${to}: ${item.name}...` : `Moving ${item.name} to the ${to}...`;
+      let result;
+      try {
+        result = await api('POST', `/api/tabs/${n}/api/bank/move`, { id: item.id, to });
+      } catch (e) {
+        if (e.status !== 401 && cboTab === n) failed = e.message;
+        break;
+      }
+      if (cboTab !== n) return;
+      if (result.error) { failed = result.error; break; }
+      if (result.state) cboBank = result.state;
+      if (!result.moved) { failed = result.message; break; }
+      moved++;
+      bankSel[to === 'bank' ? 'inventory' : 'bank'].delete(item.id);
+      renderBank();
+    }
+  } finally {
+    cboBankMoving = false;
   }
+  if (cboTab !== n) return;
+  cboInv = null; // the inventory tab reads again when opened
+  renderBank();
+  if (failed) $('#cbo-error').textContent = items.length > 1 ? `Stopped after ${moved} of ${items.length}: ${failed}` : failed;
+  if (moved) toast(`Tab ${n}: ${moved === 1 && items.length === 1 ? `${items[0].name} moved to the ${to}` : `${moved} item${moved === 1 ? '' : 's'} moved to the ${to}`}`);
 }
 
 for (const b of document.querySelectorAll('.cbo-tab')) b.addEventListener('click', () => showCboPane(b.dataset.cbo));
