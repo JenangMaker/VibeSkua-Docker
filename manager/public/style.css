@@ -319,10 +319,10 @@ dialog {
   background: var(--panel);
   color: var(--text);
   padding: 0;
-  width: min(440px, calc(100vw - 32px));
+  width: min(520px, calc(100vw - 32px));
 }
 .dlg { padding: 22px; }
-dialog:has(.wide) { width: min(820px, calc(100vw - 32px)); }
+dialog:has(.wide) { width: min(1100px, calc(100vw - 32px)); }
 .dlg h2 { margin: 0 0 6px; font-size: 17px; }
 /* The title moves its dialog (app.js); touch-action keeps a finger drag from scrolling the page. */
 .drag-handle { cursor: move; user-select: none; touch-action: none; }
@@ -352,7 +352,10 @@ dialog:has(.wide) { width: min(820px, calc(100vw - 32px)); }
 .search-row input { flex: 1; min-width: 0; }
 .search-row select { width: auto; }
 
-.sopts { max-height: min(60vh, 560px); overflow: auto; overscroll-behavior: contain; margin-top: 8px; padding-right: 4px; }
+/* A dialog body's height: large, but leaving room for the title, tabs and buttons
+   (about 250px) so the window itself does not scroll on a short screen */
+:root { --dlg-body: min(72vh, 820px, calc(100vh - 250px)); }
+.sopts { max-height: var(--dlg-body); overflow: auto; overscroll-behavior: contain; margin-top: 8px; padding-right: 4px; }
 .sopts-skip { margin-top: 14px; }
 .sopts-all { margin-top: 8px; }
 .cbo-auto { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
@@ -384,7 +387,8 @@ dialog:has(.wide) { width: min(820px, calc(100vw - 32px)); }
 .bank-bulk label.check { flex: 1; min-width: 0; gap: 6px; }
 .bank-bulk input[type=checkbox] { width: 18px; height: 18px; flex: none; }
 .bank-count { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bank-scroll { height: min(48vh, 440px); overflow-y: auto; overscroll-behavior: contain; border-top: 1px solid var(--border); padding-right: 4px; }
+/* Fits inside the options body (.sopts) under the filters and each side's search (about 225px), so only the lists scroll */
+.bank-scroll { height: max(160px, calc(var(--dlg-body) - 225px)); overflow-y: auto; overscroll-behavior: contain; border-top: 1px solid var(--border); padding-right: 4px; }
 .bank-item .bank-box { flex: none; width: 18px; height: 18px; margin: 0; }
 .bank-item.ticked { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .bank-bulk button.primary:disabled { background: transparent; border-color: var(--border); color: var(--muted); }
@@ -435,7 +439,7 @@ dialog:has(.wide) { width: min(820px, calc(100vw - 32px)); }
 .log-head select { width: auto; }
 /* A log window keeps its body in the resized area instead of a fixed height. */
 .log-dialog {
-  height: min(70vh, 640px);
+  height: min(80vh, 860px);
 }
 .log-dialog .dlg {
   display: flex;
@@ -450,7 +454,7 @@ dialog:has(.wide) { width: min(820px, calc(100vw - 32px)); }
 }
 .log {
   margin: 0;
-  height: min(60vh, 560px);
+  height: min(70vh, 760px);
   overflow: auto;
   overscroll-behavior: contain;
   background: var(--panel-2);
@@ -522,7 +526,7 @@ dialog:has(.wide) { width: min(820px, calc(100vw - 32px)); }
 
 /* ---- script message boxes ---- */
 .dialog-badge { font-size: 12px; font-weight: 600; color: var(--panel); background: var(--warn); border: 0; border-radius: 6px; padding: 2px 7px; white-space: nowrap; cursor: pointer; }
-.msgbox-text { margin: 10px 0 0; padding: 10px 12px; max-height: min(55vh, 520px); overflow: auto; overscroll-behavior: contain; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; }
+.msgbox-text { margin: 10px 0 0; padding: 10px 12px; max-height: min(65vh, 720px); overflow: auto; overscroll-behavior: contain; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 4; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--panel-2); border: 1px solid var(--border); border-radius: 8px; }
 .msgbox-buttons { display: contents; }
 
 /* ---- toasts ---- */
@@ -571,7 +575,7 @@ dialog:has(.wide) { width: min(820px, calc(100vw - 32px)); }
 
 /* Preview: the character in AQW's viewer (715 x 455) beside its slots and the
    items to try on; one column on a narrow screen. */
-dialog.preview-dialog:has(.wide) { width: min(1180px, calc(100vw - 32px)); }
+dialog.preview-dialog:has(.wide) { width: min(1400px, calc(100vw - 32px)); }
 .preview-body { display: grid; grid-template-columns: minmax(0, 715px) minmax(260px, 1fr); gap: 16px; align-items: start; }
 @media (max-width: 960px) { .preview-body { grid-template-columns: minmax(0, 1fr); } }
 .preview-stage { aspect-ratio: 715 / 455; background: var(--panel-2); border-radius: 8px; overflow: hidden; }
