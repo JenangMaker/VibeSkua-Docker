@@ -353,8 +353,8 @@ dialog:has(.wide) { width: min(1100px, calc(100vw - 32px)); }
 .search-row select { width: auto; }
 
 /* A dialog body's height: large, but leaving room for the title, tabs and buttons
-   (about 250px) so the window itself does not scroll on a short screen */
-:root { --dlg-body: min(72vh, 820px, calc(100vh - 250px)); }
+   (about 260px) so the window itself does not scroll on a short screen */
+:root { --dlg-body: min(72vh, 820px, calc(100vh - 260px)); }
 .sopts { max-height: var(--dlg-body); overflow: auto; overscroll-behavior: contain; margin-top: 8px; padding-right: 4px; }
 .sopts-skip { margin-top: 14px; }
 .sopts-all { margin-top: 8px; }
@@ -387,8 +387,12 @@ dialog:has(.wide) { width: min(1100px, calc(100vw - 32px)); }
 .bank-bulk label.check { flex: 1; min-width: 0; gap: 6px; }
 .bank-bulk input[type=checkbox] { width: 18px; height: 18px; flex: none; }
 .bank-count { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* Fits inside the options body (.sopts) under the filters and each side's search (about 225px), so only the lists scroll */
-.bank-scroll { height: max(160px, calc(var(--dlg-body) - 225px)); overflow-y: auto; overscroll-behavior: contain; border-top: 1px solid var(--border); padding-right: 4px; }
+/* The Bank pane fills the options body (.sopts) and its two lists take what the filters, note
+   and searches leave, however those wrap, so only the lists scroll. Not on a phone (below). */
+.cbo-pane[data-pane=Bank]:not([hidden]) { display: flex; flex-direction: column; height: var(--dlg-body); box-sizing: border-box; }
+.cbo-pane[data-pane=Bank] .bank-cols { flex: 1; min-height: 0; align-items: stretch; }
+.cbo-pane[data-pane=Bank] .bank-col { min-height: 0; }
+.bank-scroll { flex: 1; min-height: 120px; overflow-y: auto; overscroll-behavior: contain; border-top: 1px solid var(--border); padding-right: 4px; }
 .bank-item .bank-box { flex: none; width: 18px; height: 18px; margin: 0; }
 .bank-item.ticked { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .bank-bulk button.primary:disabled { background: transparent; border-color: var(--border); color: var(--muted); }
@@ -563,7 +567,11 @@ dialog:has(.wide) { width: min(1100px, calc(100vw - 32px)); }
   .sopt { flex-wrap: wrap; }
   .cbo-roles { grid-template-columns: 1fr; }
   .bank-cols { grid-template-columns: 1fr; }
-  .bank-scroll { height: 42vh; }
+  /* Phone: the tabs wrap, so the body leaves more room; the two lists stack and the body
+     scrolls between them, each list a fixed height that fits in view */
+  :root { --dlg-body: min(72vh, calc(100dvh - 300px)); }
+  .cbo-pane[data-pane=Bank]:not([hidden]) { display: block; height: auto; }
+  .bank-scroll { flex: none; height: max(160px, calc(var(--dlg-body) - 190px)); }
   .smode-row { flex-wrap: wrap; overflow-x: visible; }
   .smode-tab { padding: 6px 8px; }
   .sopt select, .sopt input[type=text], .sopt input[type=number] { width: 100%; }
