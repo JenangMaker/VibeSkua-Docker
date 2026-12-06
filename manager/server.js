@@ -368,6 +368,61 @@ async function gameFile(req, res, p) {
   res.end(req.method === 'HEAD' ? undefined : body);
 }
 
+// ---- item thumbnails for the Preview -------------------------------------------
+//
+// The Preview's thumbnail view draws each item's picture in the browser, with
+// the same viewer (app.js, "Item thumbnails"), once: the page stores the PNG
+// here and every later look, from any browser, gets it from this folder.
+// THUMB_DIR (a temporary folder by default: mount one to keep the pictures
+// across image updates), THUMB_CACHE_MB (50; the oldest go first).
+const THUMB_DIR = env('THUMB_DIR') || path.join(require('os').tmpdir(), 'vibeskua-thumbs');
+const THUMB_MAX = (Number(env('THUMB_CACHE_MB')) || 50) * 1024 * 1024;
+const THUMB_NAME = /^[0-9a-f]{40}$/;
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+let thumbsChecked = 0;
+
+function thumbFile(name) {
+  return THUMB_NAME.test(name) ? path.join(THUMB_DIR, `${name}.png`) : null;
+}
+
+function getThumb(req, res, name) {
+  if (!session(req)) { res.writeHead(401); res.end(); return; }
+  const file = thumbFile(name);
+  let body;
+  try { body = file && fs.readFileSync(file); } catch { body = null; }
+  if (!body) { res.writeHead(404, { 'Cache-Control': 'no-store' }); res.end(); return; }
+  // A picture never changes for its name (a hash of the item's art).
+  res.writeHead(200, { 'Content-Type': 'image/png', 'Content-Length': body.length, 'Cache-Control': 'private, max-age=604800' });
+  res.end(req.method === 'HEAD' ? undefined : body);
+}
+
+async function putThumb(req, res, name) {
+  const file = thumbFile(name);
+  if (!file) return send(res, 400, { error: 'bad name' });
+  const chunks = []; let size = 0;
+  for await (const c of req) {
+    size += c.length;
+    if (size > 256 * 1024) return send(res, 413, { error: 'too large' });
+    chunks.push(c);
+  }
+  const body = Buffer.concat(chunks);
+  if (!body.subarray(0, 8).equals(PNG_MAGIC)) return send(res, 400, { error: 'not a PNG' });
+  fs.mkdirSync(THUMB_DIR, { recursive: true });
+  fs.writeFileSync(file, body);
+  // Trim to THUMB_CACHE_MB now and then (every 50 pictures), oldest first.
+  if (++thumbsChecked % 50 === 1) {
+    try {
+      const all = fs.readdirSync(THUMB_DIR).filter(f => f.endsWith('.png')).map(f => {
+        const st = fs.statSync(path.join(THUMB_DIR, f));
+        return { f, size: st.size, at: st.mtimeMs };
+      }).sort((a, b) => a.at - b.at);
+      let total = all.reduce((s, x) => s + x.size, 0);
+      for (const x of all) { if (total <= THUMB_MAX) break; fs.rmSync(path.join(THUMB_DIR, x.f), { force: true }); total -= x.size; }
+    } catch (e) { console.warn(`[manager] thumbnails: ${e.message}`); }
+  }
+  send(res, 200, { ok: true });
+}
+
 const server = http.createServer(async (req, res) => {
   const ip = clientIp(req);
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
@@ -392,10 +447,12 @@ const server = http.createServer(async (req, res) => {
       if (!s) return send(res, 401, { error: 'not logged in' });
       if (p === '/api/session') return send(res, 200, { user: s.user, target: TARGET });
       if (p === '/api/manager/initial-options' && req.method === 'POST') return await initialOptions(req, res, s, ip);
+      if (p.startsWith('/api/manager/thumbs/') && req.method === 'PUT') return await putThumb(req, res, p.slice('/api/manager/thumbs/'.length));
       return await relay(req, res, p.slice('/api'.length), url.search, s, ip);
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); res.end(); return; }
     if (p.startsWith('/game/gamefiles/')) return await gameFile(req, res, p);
+    if (p.startsWith('/thumbs/') && p.endsWith('.png')) return getThumb(req, res, p.slice('/thumbs/'.length, -'.png'.length));
     serveFile(res, p === '/' ? 'index.html' : decodeURIComponent(p).replace(/^\/+/, ''));
   } catch (e) {
     console.error(`[manager] ${req.method} ${p}: ${e.message}`);

@@ -2287,6 +2287,22 @@ function openPreview(n) {
   win.search = h('input', { type: 'search', placeholder: 'Search items', 'aria-label': 'Search items' });
   win.list = h('ul', { class: 'preview-items' });
   for (const el of [win.filter, win.search]) el.addEventListener('input', () => renderPreviewItems(win));
+  // The item list as rows or as a grid of pictures (remembered in this browser).
+  win.view = 'list';
+  try { if (localStorage.getItem('vsm-preview-view') === 'thumbs') win.view = 'thumbs'; } catch { /* private window */ }
+  const viewBtn = (mode, label, title) => {
+    const b = h('button', { type: 'button', class: 'small seg', 'aria-pressed': String(win.view === mode), title }, label);
+    b.addEventListener('click', () => {
+      win.view = mode;
+      try { localStorage.setItem('vsm-preview-view', mode); } catch { /* private window */ }
+      for (const x of b.parentElement.children) x.setAttribute('aria-pressed', String(x === b));
+      renderPreviewItems(win);
+    });
+    return b;
+  };
+  win.viewSwitch = h('span', { class: 'seg-group', role: 'group', 'aria-label': 'Item view' },
+    viewBtn('list', 'List', 'Items as rows'),
+    viewBtn('thumbs', 'Pictures', 'Items as pictures: each is drawn once in this browser with the game\'s viewer, then kept by the manager'));
   win.bankBtn = h('button', { type: 'button', class: 'small', title: "Add the bank's items to the list (reading the bank opens the game's bank window once if it was not read yet)", onclick: () => loadPreviewBank(win) }, 'Add bank items');
   win.equipBtn = h('button', { type: 'button', class: 'small primary', title: 'Equip the inventory items tried on (the game refuses while a script runs or in combat)', onclick: () => equipPreview(win) }, 'Equip tried items');
   win.wearBtn = h('button', { type: 'button', class: 'small', title: 'Wear the armor, helm, cape and weapon tried on as cosmetics: their look over what stays equipped (inventory items; not while a script runs or in combat)', onclick: () => wearPreview(win) }, 'Wear tried as cosmetics');
@@ -2305,16 +2321,21 @@ function openPreview(n) {
         reset, reload, close),
       win.status,
       h('div', { class: 'preview-body' },
-        win.stage,
-        h('div', { class: 'preview-side' },
+        // Left: the drawing, and under it what each slot holds.
+        h('div', { class: 'preview-main' },
+          win.stage,
           win.slots,
-          h('div', { class: 'preview-actions' }, win.equipBtn, win.wearBtn),
-          h('div', { class: 'preview-tools' }, win.filter, win.search, win.bankBtn),
+          h('div', { class: 'preview-actions' }, win.equipBtn, win.wearBtn)),
+        // Right: the items to try on.
+        h('div', { class: 'preview-side' },
+          h('div', { class: 'preview-tools' }, win.filter, win.search, win.viewSwitch, win.bankBtn),
           win.list))));
   close.addEventListener('click', () => win.dlg.close());
   win.dlg.addEventListener('close', () => {
     win.closed = true;
     clearTimeout(win.drawTimer);
+    win.thumbObserver?.disconnect();
+    thumbDrawer.forget(win);
     try { win.player?.remove(); } catch { /* gone */ }
     if (previewWindows.get(n) === win) previewWindows.delete(n);
     win.dlg.remove();
@@ -2421,10 +2442,28 @@ function renderPreviewItems(win) {
     .sort((a, b) => order[a.art.group] - order[b.art.group] || a.name.localeCompare(b.name));
   const label = Object.fromEntries(PREVIEW_SLOTS);
   const max = 300;
+  const thumbs = win.view === 'thumbs';
+  win.list.classList.toggle('thumbs', thumbs);
+  win.thumbObserver?.disconnect();
+  win.thumbObserver = thumbs ? thumbObserver(win) : null;
   win.list.replaceChildren(...[
     ...shown.slice(0, max).map(i => {
       const worn = win.base[i.art.group]?.id === i.id;
       const trying = win.cur[i.art.group]?.id === i.id && !worn;
+      if (thumbs) {
+        const tile = h('li', {},
+          h('button', { type: 'button', class: `preview-tile${trying ? ' on' : ''}${worn ? ' worn' : ''}`, title: `Try ${i.name} on (${label[i.art.group]}${i.source === 'bank' ? ', bank' : ''}${i.member ? ', member' : ''})`, onclick: () => tryOnPreview(win, i) },
+            h('span', { class: 'thumb' },
+              h('img', { class: 'thumb-icon', alt: '', src: SLOT_ICONS[i.art.group] || SLOT_ICONS.co })),
+            h('span', { class: 'tile-name', text: i.name }),
+            h('span', { class: 'tile-tags' },
+              worn ? h('span', { class: 'preview-tag', text: 'worn' }) : null,
+              win.cosm[i.art.group]?.id === i.id ? h('span', { class: 'preview-tag', text: 'cosmetic' }) : null,
+              i.source === 'bank' ? h('span', { class: 'preview-tag', text: 'bank' }) : null)));
+        tile.thumbItem = i;
+        win.thumbObserver.observe(tile);
+        return tile;
+      }
       return h('li', {},
         h('button', { type: 'button', class: `preview-item${trying ? ' on' : ''}`, title: `Try ${i.name} on`, onclick: () => tryOnPreview(win, i) },
           h('span', { class: 'muted preview-slot', text: label[i.art.group] }),
@@ -2557,6 +2596,278 @@ async function wearPreview(win) {
   if (done && cboTab === win.n) cboInv = null;
   if (!win.closed) { if (done) loadPreview(win); else renderPreviewSlots(win); }
 }
+
+// ---- Item thumbnails (the Preview's Pictures view) ---------------------------------
+//
+// The game has no picture per item, so each one is drawn here, once: a hidden
+// copy of the viewer draws the tab's character twice, without the item and
+// with it, and the pixels that differ are the item. Armor and classes are
+// compared with an empty scene instead (the whole character is the item).
+// The PNG goes to the manager (PUT /api/manager/thumbs/<name>, GET
+// /thumbs/<name>.png), so it is drawn once for every browser. Until then the
+// tile shows its slot's icon. Only tiles in view are drawn, newest first.
+
+const svgIcon = body => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#7d8a99" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round">${body}</svg>`)}`;
+const SLOT_ICONS = {
+  ar: svgIcon('<path d="M12 3l2.6 6 6.4.3-5 4.1 1.8 6.6-5.8-3.6-5.8 3.6 1.8-6.6-5-4.1 6.4-.3z"/>'),
+  co: svgIcon('<path d="M8 3L4 6l1.5 4 1.5-.5V21h10V9.5l1.5.5L20 6l-4-3q-4 3-8 0z"/>'),
+  he: svgIcon('<path d="M4 16q0-11 8-11t8 11v3h-5v-5H9v5H4z"/>'),
+  ba: svgIcon('<path d="M8 3h8l4 18q-8-3-16 0z"/><path d="M8 3q4 3 8 0"/>'),
+  Weapon: svgIcon('<path d="M20 4l-9.5 9.5M20 4h-3l-9 9M20 4v3l-9 9"/><path d="M6.5 12.5l5 5M8.5 15.5L4 20"/>'),
+  pe: svgIcon('<circle cx="7" cy="9" r="1.8"/><circle cx="11" cy="6" r="1.8"/><circle cx="15" cy="6.5" r="1.8"/><circle cx="18" cy="10" r="1.8"/><path d="M12 11c-4 0-6 6-4 8s6 2 8 0-0-8-4-8z"/>'),
+  mi: svgIcon('<ellipse cx="12" cy="16" rx="9" ry="3.5"/><path d="M7 15.5q5-4 10 0"/>'),
+};
+
+// A picture's name: 40 hex digits from the art (not crypto: subtle crypto
+// needs https). Armor, class and helm art differs by gender.
+function thumbName(art, gender) {
+  const text = `v1|${art.group}|${art.file}|${art.link || ''}|${['co', 'ar', 'he'].includes(art.group) ? gender : ''}`;
+  let out = '';
+  for (const seed of [0x811c9dc5, 0x01000193, 0x9e3779b9, 0x85ebca6b, 0xc2b2ae35]) {
+    let x = seed >>> 0;
+    for (let i = 0; i < text.length; i++) x = Math.imul(x ^ text.charCodeAt(i), 0x01000193) >>> 0;
+    x = Math.imul(x ^ (x >>> 15), 0x2c1b3c6d) >>> 0;
+    out += (x ^ (x >>> 13)).toString(16).padStart(8, '0');
+  }
+  return out;
+}
+
+// Watches a window's tiles: a tile in view gets its picture, from the manager
+// or drawn.
+function thumbObserver(win) {
+  return new IntersectionObserver(entries => {
+    for (const e of entries) {
+      const tile = e.target;
+      tile.thumbVisible = e.isIntersecting;
+      if (e.isIntersecting && !tile.thumbAsked && win.look) { tile.thumbAsked = true; thumbDrawer.show(win, tile); }
+    }
+  }, { root: win.list, rootMargin: '120px' });
+}
+
+// The game files Ruffle is fetching (it loads through fetch): the drawer waits
+// for none to be on the way before it takes a picture.
+const gameLoads = { active: 0, lastEnd: 0 };
+{
+  const fetch0 = window.fetch.bind(window);
+  window.fetch = (input, init) => {
+    const url = typeof input === 'string' ? input : input?.url || '';
+    if (!url.includes('/game/gamefiles/')) return fetch0(input, init);
+    gameLoads.active++;
+    const end = () => { gameLoads.active--; gameLoads.lastEnd = Date.now(); };
+    // Done when the body is read, not when the headers come.
+    return fetch0(input, init).then(res => {
+      const copy = res.clone();
+      copy.arrayBuffer().then(end, end);
+      return res;
+    }, e => { end(); throw e; });
+  };
+}
+
+const thumbDrawer = (() => {
+  const W = 715, H = 455;      // the viewer's own size
+  const OUT = 112;             // the stored picture
+  const known = new Map();     // name -> url to show
+  const failed = new Set();    // names the viewer drew nothing for (this page load)
+  const waiting = new Map();   // name -> tiles waiting for it
+  let queue = [];              // jobs, newest last
+  let busy = false, player = null, scenes = new Map();
+
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const put = (tile, url) => {
+    const box = tile.querySelector('.thumb');
+    if (!box || box.querySelector('.thumb-pic')) return;
+    const img = h('img', { class: 'thumb-pic', alt: '', src: url });
+    box.append(img);
+  };
+
+  function show(win, tile) {
+    const item = tile.thumbItem;
+    const gender = win.look.gender || 'M';
+    const name = thumbName(item.art, gender);
+    if (known.has(name)) { put(tile, known.get(name)); return; }
+    if (failed.has(name)) return;
+    if (waiting.has(name)) { waiting.get(name).push(tile); return; }
+    waiting.set(name, [tile]);
+    // Drawn before (by any browser)? Else draw it here.
+    const probe = new Image();
+    probe.onload = () => done(name, `/thumbs/${name}.png`);
+    probe.onerror = () => { queue.push({ win, item, name, gender }); run(); };
+    probe.src = `/thumbs/${name}.png`;
+  }
+
+  function done(name, url) {
+    if (url) known.set(name, url); else failed.add(name);
+    for (const t of waiting.get(name) || []) if (url && t.isConnected) put(t, url);
+    waiting.delete(name);
+  }
+
+  // A job still worth drawing: one of its tiles is in view.
+  const wanted = job => (waiting.get(job.name) || []).some(t => t.isConnected && t.thumbVisible && !job.win.closed);
+
+  async function run() {
+    if (busy) return;
+    busy = true;
+    try {
+      while (queue.length) {
+        let at = -1;
+        for (let i = queue.length - 1; i >= 0; i--) if (wanted(queue[i])) { at = i; break; }
+        if (at < 0) {
+          // Nothing in view: put the rest back, asked again when scrolled to.
+          for (const job of queue) for (const t of waiting.get(job.name) || []) t.thumbAsked = false;
+          for (const job of queue) waiting.delete(job.name);
+          queue = [];
+          break;
+        }
+        const [job] = queue.splice(at, 1);
+        let url = null;
+        try { url = await draw(job); } catch (e) { console.warn(`[thumbs] ${job.item.name}: ${e.message}`); }
+        done(job.name, url);
+      }
+    } finally {
+      busy = false;
+      if (!queue.length && player) { player.remove(); player = null; scenes.clear(); }
+    }
+  }
+
+  // The look the pictures are drawn on: the tab's body, hair and colours, no
+  // names (the viewer writes them on its scene, which would differ).
+  function flashvars(win, cur) {
+    const look = { ...win.look, name: ' ', level: 1, ia1: 0 };
+    const all = { checked: true };
+    const fake = { n: win.n, look, cur, cosm: {}, cape: all, helm: all, pet: all, cosmetics: { checked: false } };
+    const fv = new URLSearchParams(previewFlashvars(fake));
+    for (const k of [...fv.keys()]) if (/^str\w*Name$/.test(k) && k !== 'strHairName') fv.set(k, '');
+    return fv.toString();
+  }
+
+  function grab() {
+    const c = player.shadowRoot?.querySelector('canvas');
+    if (!c || !c.width) return null;
+    const t = document.createElement('canvas');
+    t.width = c.width; t.height = c.height;
+    const x = t.getContext('2d', { willReadFrequently: true });
+    x.drawImage(c, 0, 0);
+    return x.getImageData(0, 0, t.width, t.height);
+  }
+
+  const differ = (a, b, i) => Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 48;
+  function countDiff(a, b) {
+    let n = 0;
+    for (let i = 0; i < a.data.length; i += 16) if (differ(a.data, b.data, i)) n++;
+    return n;
+  }
+
+  // The viewer's scene is bright; a frame mostly black is one from before it drew.
+  function drawn(shot) {
+    let dark = 0, n = 0;
+    for (let i = 0; i < shot.data.length; i += 64, n++) if (shot.data[i] + shot.data[i + 1] + shot.data[i + 2] < 40) dark++;
+    return dark < n / 2;
+  }
+
+  // Loads a look and waits for its drawing to settle: different from `ref`
+  // (the item's art is in) and the same over three reads.
+  async function render(fv, ref) {
+    if (!player) {
+      await loadRuffle();
+      player = window.RufflePlayer.newest().createPlayer();
+      player.className = 'thumb-player';
+      player.setAttribute('aria-hidden', 'true');
+      document.body.append(player);
+    }
+    await player.ruffle().load({
+      url: PREVIEW_SWF, parameters: fv, allowScriptAccess: true,
+      autoplay: 'on', unmuteOverlay: 'hidden', splashScreen: false, contextMenu: 'off',
+      backgroundColor: '#000000', letterbox: 'on', urlRewriteRules: PREVIEW_REWRITE,
+      // The canvas renderer: a WebGL canvas reads back empty.
+      preferredRenderer: 'canvas',
+    });
+    // The viewer stands still while it waits for its files, so a still picture
+    // alone is not the end: no game file may be on its way either.
+    const start = Date.now();
+    let last = null, same = 0;
+    await sleep(400);
+    while (Date.now() - start < 15000) {
+      if (gameLoads.active > 0 || Date.now() - gameLoads.lastEnd < 500) { last = null; same = 0; await sleep(150); continue; }
+      const shot = grab();
+      if (shot && drawn(shot) && (!ref || countDiff(shot, ref) > 20)) {
+        same = last && shot.width === last.width && countDiff(shot, last) === 0 ? same + 1 : 0;
+        if (same >= 2) return shot;
+        last = shot;
+      }
+      await sleep(200);
+    }
+    return null;
+  }
+
+  // The two scenes to compare with, per body: empty, and the body alone.
+  async function scenesFor(win) {
+    const body = win.base.ar || win.base.co;
+    const key = `${win.look.gender}|${body?.file}|${body?.link}|${win.look.hair?.file}|${JSON.stringify(win.look.colors || {})}`;
+    if (!scenes.has(key)) {
+      const empty = await render(flashvars(win, {}), null);
+      const alone = await render(flashvars(win, { ar: body }), empty);
+      scenes.set(key, { body, empty, alone });
+    }
+    return scenes.get(key);
+  }
+
+  async function draw(job) {
+    const { win, item } = job;
+    const s = await scenesFor(win);
+    const art = previewArt(item.art, '', item.id, 'thumb');
+    const g = item.art.group;
+    // Armor, class and cape: the whole character (a cape is mostly behind it).
+    const whole = g === 'co' || g === 'ar' || g === 'ba';
+    const cur = g === 'ar' ? { ar: art } : { ar: s.body, [g]: art };
+    const ref = whole ? s.empty : s.alone;
+    const shot = await render(flashvars(win, cur), ref);
+    return shot && ref ? await cut(shot, ref, s.empty, job.name) : null;
+  }
+
+  // The pixels that differ from the reference and are not the bare scene (where
+  // the item took the place of the viewer's default sword), cropped and scaled into an OUT x OUT PNG with a
+  // transparent background; stored on the manager.
+  async function cut(shot, ref, empty, name) {
+    const { width: w, height: hgt, data } = shot;
+    let x0 = w, y0 = hgt, x1 = -1, y1 = -1, n = 0;
+    const mask = new Uint8Array(w * hgt);
+    for (let y = 0; y < hgt; y++) for (let x = 0; x < w; x++) {
+      const k = y * w + x;
+      if (differ(data, ref.data, k * 4) && differ(data, empty.data, k * 4)) { mask[k] = 1; n++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    }
+    if (n < 40) return null;
+    const cw = x1 - x0 + 1, ch = y1 - y0 + 1;
+    const src = new ImageData(cw, ch);
+    for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
+      const k = (y + y0) * w + x + x0, o = (y * cw + x) * 4;
+      if (!mask[k]) continue;
+      src.data.set(data.subarray(k * 4, k * 4 + 3), o);
+      src.data[o + 3] = 255;
+    }
+    const a = document.createElement('canvas');
+    a.width = cw; a.height = ch;
+    a.getContext('2d').putImageData(src, 0, 0);
+    const pad = 4, scale = Math.min((OUT - 2 * pad) / cw, (OUT - 2 * pad) / ch, 2);
+    const b = document.createElement('canvas');
+    b.width = OUT; b.height = OUT;
+    const bx = b.getContext('2d');
+    bx.imageSmoothingQuality = 'high';
+    bx.drawImage(a, (OUT - cw * scale) / 2, (OUT - ch * scale) / 2, cw * scale, ch * scale);
+    const blob = await new Promise(r => b.toBlob(r, 'image/png'));
+    try {
+      await fetch(`/api/manager/thumbs/${name}`, { method: 'PUT', headers: { 'X-Manager': '1', 'Content-Type': 'image/png' }, body: blob });
+    } catch { /* shown here anyway; drawn again next time */ }
+    return b.toDataURL('image/png');
+  }
+
+  return {
+    show,
+    forget(win) {
+      for (const j of queue) if (j.win === win) waiting.delete(j.name);
+      queue = queue.filter(j => j.win !== win);
+    },
+  };
+})();
 
 // ---- log dialogs -----------------------------------------------------------------
 

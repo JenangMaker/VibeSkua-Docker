@@ -266,6 +266,8 @@ LAN address (`"192.168.1.10:8789:8789"`) and point `VIBESKUA_URL` there.
 | `MANAGER_SECURE_COOKIE` | `0` | `1`: the session cookie is only sent over https. Automatic behind a proxy that says https. |
 | `MANAGER_SESSION_HOURS` | `12` | How long a login lasts. |
 | `GAME_CACHE_MB` | `64` | Memory for the game art the Preview draws (fetched from game.aq.com, see Security). |
+| `THUMB_DIR` | a temporary folder | Where the Preview's item pictures are kept (each is drawn once, in the browser). Mount a folder here to keep them across image updates. |
+| `THUMB_CACHE_MB` | `50` | Disk space for those pictures; the oldest go first. |
 
 ## Security
 
