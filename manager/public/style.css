@@ -356,6 +356,14 @@ dialog:has(.wide) { width: min(1100px, calc(100vw - 32px)); }
    (about 260px) so the window itself does not scroll on a short screen */
 :root { --dlg-body: min(72vh, 820px, calc(100vh - 260px)); }
 .sopts { max-height: var(--dlg-body); overflow: auto; overscroll-behavior: contain; margin-top: 8px; padding-right: 4px; }
+/* A dialog with an options body is a column whose body gives way first: however tall the title,
+   info line and tabs come out (wrapping, browser zoom), the window fits the screen and only the
+   body (or the Bank lists in it) scrolls. --dlg-body above is the body's largest size. */
+dialog[open]:has(.sopts) { display: flex; flex-direction: column; }
+dialog[open]:has(.sopts) > .dlg { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+dialog[open]:has(.sopts) > .dlg > * { flex: none; }
+dialog[open]:has(.sopts) > .dlg > .sopts { flex: 0 1 auto; min-height: 120px; display: flex; flex-direction: column; }
+.sopts > * { flex: none; }
 .sopts-skip { margin-top: 14px; }
 .sopts-all { margin-top: 8px; }
 .cbo-auto { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
@@ -389,7 +397,7 @@ dialog:has(.wide) { width: min(1100px, calc(100vw - 32px)); }
 .bank-count { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* The Bank pane fills the options body (.sopts) and its two lists take what the filters, note
    and searches leave, however those wrap, so only the lists scroll. Not on a phone (below). */
-.cbo-pane[data-pane=Bank]:not([hidden]) { display: flex; flex-direction: column; height: var(--dlg-body); box-sizing: border-box; }
+.cbo-pane[data-pane=Bank]:not([hidden]) { display: flex; flex-direction: column; flex: 0 1 var(--dlg-body); height: var(--dlg-body); min-height: 0; box-sizing: border-box; }
 .cbo-pane[data-pane=Bank] .bank-cols { flex: 1; min-height: 0; align-items: stretch; }
 .cbo-pane[data-pane=Bank] .bank-col { min-height: 0; }
 .bank-scroll { flex: 1; min-height: 120px; overflow-y: auto; overscroll-behavior: contain; border-top: 1px solid var(--border); padding-right: 4px; }
@@ -579,7 +587,7 @@ dialog:has(.wide) { width: min(1100px, calc(100vw - 32px)); }
   /* Phone: the tabs wrap, so the body leaves more room; the two lists stack and the body
      scrolls between them, each list a fixed height that fits in view */
   :root { --dlg-body: min(72vh, calc(100dvh - 300px)); }
-  .cbo-pane[data-pane=Bank]:not([hidden]) { display: block; height: auto; }
+  .cbo-pane[data-pane=Bank]:not([hidden]) { display: block; height: auto; flex: none; }
   .bank-scroll { flex: none; height: max(160px, calc(var(--dlg-body) - 190px)); }
   .smode-row { flex-wrap: wrap; overflow-x: visible; }
   .smode-tab { padding: 6px 8px; }
