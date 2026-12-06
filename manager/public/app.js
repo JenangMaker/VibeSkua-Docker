@@ -2619,9 +2619,11 @@ const SLOT_ICONS = {
 };
 
 // A picture's name: 40 hex digits from the art (not crypto: subtle crypto
-// needs https). Armor, class and helm art differs by gender.
+// needs https). Armor, class and helm art differs by gender. The version
+// changes when pictures are drawn differently (v2: no colour and sword
+// mix-ups), so older ones are drawn again.
 function thumbName(art, gender) {
-  const text = `v1|${art.group}|${art.file}|${art.link || ''}|${['co', 'ar', 'he'].includes(art.group) ? gender : ''}`;
+  const text = `v2|${art.group}|${art.file}|${art.link || ''}|${['co', 'ar', 'he'].includes(art.group) ? gender : ''}`;
   let out = '';
   for (const seed of [0x811c9dc5, 0x01000193, 0x9e3779b9, 0x85ebca6b, 0xc2b2ae35]) {
     let x = seed >>> 0;
@@ -2644,40 +2646,25 @@ function thumbObserver(win) {
   }, { root: win.list, rootMargin: '120px' });
 }
 
-// The game files Ruffle is fetching (it loads through fetch): the drawer waits
-// for none to be on the way before it takes a picture.
-const gameLoads = { active: 0, lastEnd: 0 };
-{
-  const fetch0 = window.fetch.bind(window);
-  window.fetch = (input, init) => {
-    const url = typeof input === 'string' ? input : input?.url || '';
-    if (!url.includes('/game/gamefiles/')) return fetch0(input, init);
-    gameLoads.active++;
-    const end = () => { gameLoads.active--; gameLoads.lastEnd = Date.now(); };
-    // Done when the body is read, not when the headers come.
-    return fetch0(input, init).then(res => {
-      const copy = res.clone();
-      copy.arrayBuffer().then(end, end);
-      return res;
-    }, e => { end(); throw e; });
-  };
-}
-
 const thumbDrawer = (() => {
-  const W = 715, H = 455;      // the viewer's own size
   const OUT = 112;             // the stored picture
+  const WORKERS = 4;           // hidden viewers drawing at once (each mostly waits on its viewer)
   const known = new Map();     // name -> url to show
   const failed = new Set();    // names the viewer drew nothing for (this page load)
   const waiting = new Map();   // name -> tiles waiting for it
+  const scenes = new Map();    // body key -> promise of the reference scenes (scenesFor)
+  const players = [];          // idle hidden viewers
   let queue = [];              // jobs, newest last
-  let busy = false, player = null, scenes = new Map();
+  let running = 0;
 
   const sleep = ms => new Promise(r => setTimeout(r, ms));
+  // After the browser has drawn `n` more frames (none while the tab is hidden:
+  // the drawing then waits).
+  const frames = n => new Promise(r => { const f = () => (--n > 0 ? requestAnimationFrame(f) : r()); requestAnimationFrame(f); });
   const put = (tile, url) => {
     const box = tile.querySelector('.thumb');
     if (!box || box.querySelector('.thumb-pic')) return;
-    const img = h('img', { class: 'thumb-pic', alt: '', src: url });
-    box.append(img);
+    box.append(h('img', { class: 'thumb-pic', alt: '', src: url }));
   };
 
   function show(win, tile) {
@@ -2691,7 +2678,7 @@ const thumbDrawer = (() => {
     // Drawn before (by any browser)? Else draw it here.
     const probe = new Image();
     probe.onload = () => done(name, `/thumbs/${name}.png`);
-    probe.onerror = () => { queue.push({ win, item, name, gender }); run(); };
+    probe.onerror = () => { queue.push({ win, item, name }); pump(); };
     probe.src = `/thumbs/${name}.png`;
   }
 
@@ -2702,61 +2689,136 @@ const thumbDrawer = (() => {
   }
 
   // A job still worth drawing: one of its tiles is in view.
-  const wanted = job => (waiting.get(job.name) || []).some(t => t.isConnected && t.thumbVisible && !job.win.closed);
+  const wanted = job => !job.win.closed && (waiting.get(job.name) || []).some(t => t.isConnected && t.thumbVisible);
 
-  async function run() {
-    if (busy) return;
-    busy = true;
+  // The job whose tile is highest in its list's view (then any near the view),
+  // or null; jobs out of view go back to their tiles, asked again when
+  // scrolled to.
+  function next() {
+    let best = -1, bestTop = Infinity;
+    for (let i = 0; i < queue.length; i++) {
+      if (!wanted(queue[i])) continue;
+      const box = queue[i].win.list.getBoundingClientRect();
+      for (const t of waiting.get(queue[i].name)) {
+        const r = t.getBoundingClientRect();
+        const top = r.bottom > box.top && r.top < box.bottom ? r.top : r.top + 1e6;
+        if (top < bestTop) { bestTop = top; best = i; }
+      }
+    }
+    if (best >= 0) return queue.splice(best, 1)[0];
+    for (const job of queue) {
+      for (const t of waiting.get(job.name) || []) t.thumbAsked = false;
+      waiting.delete(job.name);
+    }
+    queue = [];
+    return null;
+  }
+
+  function pump() {
+    while (running < WORKERS && queue.length) {
+      running++;
+      work().finally(() => {
+        running--;
+        // All done: the viewers go (each is a Ruffle with its own memory).
+        if (!running && !queue.length) { for (const p of players.splice(0)) p.remove(); scenes.clear(); }
+      });
+    }
+  }
+
+  async function work() {
+    const player = players.pop() || await newPlayer();
     try {
-      while (queue.length) {
-        let at = -1;
-        for (let i = queue.length - 1; i >= 0; i--) if (wanted(queue[i])) { at = i; break; }
-        if (at < 0) {
-          // Nothing in view: put the rest back, asked again when scrolled to.
-          for (const job of queue) for (const t of waiting.get(job.name) || []) t.thumbAsked = false;
-          for (const job of queue) waiting.delete(job.name);
-          queue = [];
-          break;
-        }
-        const [job] = queue.splice(at, 1);
+      for (let job = next(); job; job = next()) {
+        const t0 = performance.now();
         let url = null;
-        try { url = await draw(job); } catch (e) { console.warn(`[thumbs] ${job.item.name}: ${e.message}`); }
+        try { url = await draw(player, job); } catch (e) { console.warn(`[thumbs] ${job.item.name}: ${e.message}`); }
+        console.debug(`[thumbs] ${job.item.name}: ${Math.round(performance.now() - t0)} ms${url ? '' : ', nothing drawn'}`);
         done(job.name, url);
       }
-    } finally {
-      busy = false;
-      if (!queue.length && player) { player.remove(); player = null; scenes.clear(); }
-    }
+    } finally { players.push(player); }
+  }
+
+  // Ruffle makes its WebGL context itself; for the hidden viewers it is asked
+  // to keep the last frame, which then reads back between frames (the shown
+  // Preview is left as it is).
+  let patched = false;
+  function keepFrames() {
+    if (patched) return;
+    patched = true;
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = function (type, attrs) {
+      if (/^(webgl2?|experimental-webgl)$/.test(type) && this.getRootNode()?.host?.classList?.contains('thumb-player')) {
+        attrs = { ...(attrs || {}), preserveDrawingBuffer: true };
+      }
+      return getContext.call(this, type, attrs);
+    };
+  }
+
+  async function newPlayer() {
+    keepFrames();
+    await loadRuffle();
+    const p = window.RufflePlayer.newest().createPlayer();
+    p.className = 'thumb-player';
+    p.setAttribute('aria-hidden', 'true');
+    document.body.append(p);
+    return p;
   }
 
   // The look the pictures are drawn on: the tab's body, hair and colours, no
   // names (the viewer writes them on its scene, which would differ).
-  function flashvars(win, cur) {
+  function flashvars(win, cur, ownSword = false, hair = true) {
     const look = { ...win.look, name: ' ', level: 1, ia1: 0 };
     const all = { checked: true };
     const fake = { n: win.n, look, cur, cosm: {}, cape: all, helm: all, pet: all, cosmetics: { checked: false } };
     const fv = new URLSearchParams(previewFlashvars(fake));
     for (const k of [...fv.keys()]) if (/^str\w*Name$/.test(k) && k !== 'strHairName') fv.set(k, '');
+    // No weapon: the viewer would hold its own sword. Given a file without the
+    // named art, it puts that file's empty main timeline in the hand instead;
+    // the hair file is one it loads anyway. Until that file is in, the sword
+    // shows (see swordGone).
+    if (!cur.Weapon && !ownSword && win.look.hair?.file) {
+      fv.set('strWeaponFile', win.look.hair.file);
+      fv.set('strWeaponLink', 'NoWeaponHere');
+      fv.set('strWeaponType', '');
+    }
+    // The hair's colour is not reliable (see scenesFor), and it comes in on
+    // its own: pictures of single items are cut from a character without it
+    // (the head's own stand-in hair stays). The name points at no art in the file.
+    if (!hair) fv.set('strHairName', 'NoHairHere');
     return fv.toString();
   }
 
-  function grab() {
+  // The viewer's picture now, at `scale` (the checks while it loads use half
+  // size: a quarter of the pixels to copy and compare). Its WebGL canvas keeps
+  // its last frame (preserveDrawingBuffer, see below), so it reads back at
+  // any time; a frame mostly black is from before the viewer drew.
+  function grab(player, scale = 0.5) {
     const c = player.shadowRoot?.querySelector('canvas');
     if (!c || !c.width) return null;
     const t = document.createElement('canvas');
-    t.width = c.width; t.height = c.height;
+    t.width = Math.round(c.width * scale); t.height = Math.round(c.height * scale);
     const x = t.getContext('2d', { willReadFrequently: true });
-    x.drawImage(c, 0, 0);
-    return x.getImageData(0, 0, t.width, t.height);
+    x.drawImage(c, 0, 0, t.width, t.height);
+    const shot = x.getImageData(0, 0, t.width, t.height);
+    return drawn(shot) ? shot : null;
   }
 
   const differ = (a, b, i) => Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 48;
+  // Differing pixels, every 4th one.
   function countDiff(a, b) {
+    if (a.width !== b.width || a.height !== b.height) return Infinity;
     let n = 0;
     for (let i = 0; i < a.data.length; i += 16) if (differ(a.data, b.data, i)) n++;
     return n;
   }
-
+  // The viewer's own sword is not in `shot` any more (the weapon given, or the
+  // empty hand, is in): few of the sword's pixels still look like the sword.
+  function swordGone(shot, s) {
+    if (s.swordAt.length < 10) return true;
+    let same = 0;
+    for (const i of s.swordAt) if (!differ(shot.data, s.sword.shot.data, i)) same++;
+    return same / s.swordAt.length < 0.5;
+  }
   // The viewer's scene is bright; a frame mostly black is one from before it drew.
   function drawn(shot) {
     let dark = 0, n = 0;
@@ -2764,83 +2826,168 @@ const thumbDrawer = (() => {
     return dark < n / 2;
   }
 
-  // Loads a look and waits for its drawing to settle: different from `ref`
-  // (the item's art is in) and the same over three reads.
-  async function render(fv, ref) {
-    if (!player) {
-      await loadRuffle();
-      player = window.RufflePlayer.newest().createPlayer();
-      player.className = 'thumb-player';
-      player.setAttribute('aria-hidden', 'true');
-      document.body.append(player);
-    }
+  // Loads a look and waits until `ready(shot)` holds and the drawing has
+  // stopped changing. The viewer loads its files one after another and stands
+  // still in between, so "still" alone is not the end: `ready` says the
+  // expected parts are in.
+  async function render(player, fv, ready, still = 1) {
     await player.ruffle().load({
       url: PREVIEW_SWF, parameters: fv, allowScriptAccess: true,
       autoplay: 'on', unmuteOverlay: 'hidden', splashScreen: false, contextMenu: 'off',
       backgroundColor: '#000000', letterbox: 'on', urlRewriteRules: PREVIEW_REWRITE,
-      // The canvas renderer: a WebGL canvas reads back empty.
-      preferredRenderer: 'canvas',
     });
-    // The viewer stands still while it waits for its files, so a still picture
-    // alone is not the end: no game file may be on its way either.
-    const start = Date.now();
-    let last = null, same = 0;
-    await sleep(400);
-    while (Date.now() - start < 15000) {
-      if (gameLoads.active > 0 || Date.now() - gameLoads.lastEnd < 500) { last = null; same = 0; await sleep(150); continue; }
-      const shot = grab();
-      if (shot && drawn(shot) && (!ref || countDiff(shot, ref) > 20)) {
-        same = last && shot.width === last.width && countDiff(shot, last) === 0 ? same + 1 : 0;
-        if (same >= 2) return shot;
-        last = shot;
+    // Still: next to no pixel changed since the last read. An animated item
+    // (a glowing class, a pet) never stands still: taken 15 reads after it is
+    // in. Each read waits for the viewer to have drawn new frames, not only
+    // for time to pass: in a busy page or a background tab the browser draws
+    // a frame a second or less, and reads by time alone would see the same
+    // frame and call it still. Up to 150 reads (15 s at full speed).
+    // Returns the half-size check copy and the full-size picture.
+    let last = null, readyFor = 0, stillFor = 0;
+    for (let read = 0; read < 150; read++) {
+      await Promise.all([sleep(100), frames(1)]);
+      const shot = grab(player);
+      if (!shot || !ready(shot)) { last = null; readyFor = 0; stillFor = 0; continue; }
+      readyFor++;
+      if (last && countDiff(shot, last) <= shot.width * shot.height / 4 / 500) stillFor++; else stillFor = 0;
+      if (stillFor >= still || readyFor > 15) {
+        const full = grab(player, 1);
+        return full && { shot, full };
       }
-      await sleep(200);
+      last = shot;
     }
     return null;
   }
 
-  // The two scenes to compare with, per body: empty, and the body alone.
-  async function scenesFor(win) {
+  // The scenes to compare with, per body: empty, the body with the viewer's
+  // own sword, and the body alone (empty hand). swordAt: where the sword is.
+  //
+  // A body part colours itself (skin, eyes, the armor's base and trim) from a
+  // frame script. In Ruffle that script sometimes runs before the part is on
+  // the stage, mostly while the page is busy or its tab is in the background,
+  // and the part then keeps its uncoloured art. Loads close in time come out
+  // alike. So the body-alone scene is drawn again now and then (refresh), and
+  // every look of it seen is kept (alones): a pixel of an item differs from
+  // all of them.
+  function scenesFor(player, win) {
     const body = win.base.ar || win.base.co;
     const key = `${win.look.gender}|${body?.file}|${body?.link}|${win.look.hair?.file}|${JSON.stringify(win.look.colors || {})}`;
     if (!scenes.has(key)) {
-      const empty = await render(flashvars(win, {}), null);
-      const alone = await render(flashvars(win, { ar: body }), empty);
-      scenes.set(key, { body, empty, alone });
+      const job = (async () => {
+        // The empty scene: read again a moment later, in case its background
+        // was still coming in.
+        const first = await render(player, flashvars(win, {}), () => true);
+        if (!first) throw new Error('the viewer drew no scene');
+        await Promise.all([sleep(300), frames(2)]);
+        const empty = { shot: grab(player) || first.shot, full: grab(player, 1) || first.full };
+        // These wait longer to be sure: the empty hand comes after the armor
+        // (until then the sword is there).
+        const sword = await render(player, flashvars(win, { ar: body }, true, false), shot => countDiff(shot, empty.shot) > 50, 4);
+        if (!sword) throw new Error('the viewer drew no character');
+        // The sword: where the sword scene has something and the empty scene
+        // does not. Gone from the body-alone scene once most of it is background.
+        const swordAt = [];
+        for (let i = 0; i < sword.shot.data.length; i += 16) if (differ(sword.shot.data, empty.shot.data, i)) swordAt.push(i);
+        const bare = shot => {
+          let n = 0;
+          for (const i of swordAt) if (!differ(shot.data, empty.shot.data, i)) n++;
+          return n;
+        };
+        const aloneFv = flashvars(win, { ar: body }, false, false);
+        const aloneReady = shot => countDiff(shot, empty.shot) > 50 && bare(shot) > 100;
+        const alone = await render(player, aloneFv, aloneReady, 4);
+        if (!alone) throw new Error('the viewer drew no character');
+        const s = {
+          body, empty, sword, alone, alones: [alone], refreshedAt: Date.now(),
+          // Keep only the sword's pixels: background in the body-alone scene.
+          swordAt: swordAt.filter(i => !differ(alone.shot.data, empty.shot.data, i)),
+          async refresh(p) {
+            s.refreshedAt = Date.now();
+            const again = await render(p, aloneFv, aloneReady, 2);
+            if (again && s.alones.length < 4 && s.alones.every(a => countDiff(again.shot, a.shot) > 5)) s.alones.push(again);
+          },
+        };
+        return s;
+      })();
+      job.catch(() => scenes.delete(key));
+      scenes.set(key, job);
     }
     return scenes.get(key);
   }
 
-  async function draw(job) {
+  async function draw(player, job) {
     const { win, item } = job;
-    const s = await scenesFor(win);
+    const s = await scenesFor(player, win);
     const art = previewArt(item.art, '', item.id, 'thumb');
     const g = item.art.group;
-    // Armor, class and cape: the whole character (a cape is mostly behind it).
+    // Armor, class and cape: the whole character (a cape is mostly behind it),
+    // with its hair. Other items: cut from the body alone, without hair (the
+    // hair is coloured the same unreliable way, see scenesFor).
     const whole = g === 'co' || g === 'ar' || g === 'ba';
+    if (!whole && Date.now() - s.refreshedAt > 3000) await s.refresh(player);
     const cur = g === 'ar' ? { ar: art } : { ar: s.body, [g]: art };
-    const ref = whole ? s.empty : s.alone;
-    const shot = await render(flashvars(win, cur), ref);
-    return shot && ref ? await cut(shot, ref, s.empty, job.name) : null;
+    // Ready: a character is drawn, the viewer's sword is gone (the weapon
+    // comes after the armor), and it differs from the body alone.
+    const ready = shot => countDiff(shot, s.empty.shot) > 50 && countDiff(shot, s.alone.shot) > 5 && swordGone(shot, s);
+    const got = await render(player, flashvars(win, cur, false, whole), ready, 2);
+    if (!got) return null;
+    return cut(got.full, whole ? [] : s.alones.map(a => a.full), s.empty.full, job.name);
   }
 
-  // The pixels that differ from the reference and are not the bare scene (where
-  // the item took the place of the viewer's default sword), cropped and scaled into an OUT x OUT PNG with a
-  // transparent background; stored on the manager.
-  async function cut(shot, ref, empty, name) {
+  // The pixels that differ from the bare scene and from every reference,
+  // cropped and scaled into an OUT x OUT PNG with a transparent background;
+  // stored on the manager.
+  function cut(shot, refs, empty, name) {
     const { width: w, height: hgt, data } = shot;
-    let x0 = w, y0 = hgt, x1 = -1, y1 = -1, n = 0;
     const mask = new Uint8Array(w * hgt);
-    for (let y = 0; y < hgt; y++) for (let x = 0; x < w; x++) {
+    for (let k = 0; k < w * hgt; k++) if (differ(data, empty.data, k * 4) && refs.every(r => differ(data, r.data, k * 4))) mask[k] = 1;
+    // The body's edges come out a little differently with an item on (smoothed
+    // otherwise, or a fraction of a pixel off), which leaves outlines of it up
+    // to 2 pixels wide in the mask. Only pixels with nearly all neighbours set
+    // count (core); the rest of the mask is kept within 2 pixels of the core.
+    let keep = new Uint8Array(w * hgt), n = 0;
+    for (let y = 1; y < hgt - 1; y++) for (let x = 1; x < w - 1; x++) {
       const k = y * w + x;
-      if (differ(data, ref.data, k * 4) && differ(data, empty.data, k * 4)) { mask[k] = 1; n++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      if (!mask[k]) continue;
+      const near = mask[k - w - 1] + mask[k - w] + mask[k - w + 1] + mask[k - 1] + mask[k + 1] + mask[k + w - 1] + mask[k + w] + mask[k + w + 1];
+      if (near >= 7) { keep[k] = 1; n++; }
     }
     if (n < 40) return null;
+    for (let pass = 0; pass < 2; pass++) {
+      const grown = keep.slice();
+      for (let k = w; k < w * hgt - w; k++) if (!keep[k] && mask[k] && (keep[k - 1] || keep[k + 1] || keep[k - w] || keep[k + w])) grown[k] = 1;
+      keep = grown;
+    }
+    // Some items make the viewer place the whole character a little
+    // differently, and traces of the body stay in pieces around the item. The
+    // item is one large piece (or a few): pieces under 15% of the largest go.
+    const piece = new Int32Array(w * hgt), sizes = [0], stack = [];
+    for (let k0 = 0; k0 < w * hgt; k0++) {
+      if (!keep[k0] || piece[k0]) continue;
+      const id = sizes.length;
+      let size = 0;
+      piece[k0] = id; stack.push(k0);
+      while (stack.length) {
+        const k = stack.pop(); size++;
+        const x = k % w;
+        for (const j of [x > 0 ? k - 1 : -1, x < w - 1 ? k + 1 : -1, k - w, k + w]) {
+          if (j >= 0 && j < w * hgt && keep[j] && !piece[j]) { piece[j] = id; stack.push(j); }
+        }
+      }
+      sizes.push(size);
+    }
+    const big = sizes.reduce((m, v) => Math.max(m, v), 0) * 0.15;
+    for (let k = 0; k < w * hgt; k++) if (keep[k] && sizes[piece[k]] < big) keep[k] = 0;
+    let x0 = w, y0 = hgt, x1 = -1, y1 = -1;
+    for (let y = 0; y < hgt; y++) for (let x = 0; x < w; x++) {
+      if (!keep[y * w + x]) continue;
+      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
     const cw = x1 - x0 + 1, ch = y1 - y0 + 1;
     const src = new ImageData(cw, ch);
     for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) {
       const k = (y + y0) * w + x + x0, o = (y * cw + x) * 4;
-      if (!mask[k]) continue;
+      if (!keep[k]) continue;
       src.data.set(data.subarray(k * 4, k * 4 + 3), o);
       src.data[o + 3] = 255;
     }
@@ -2853,11 +3000,12 @@ const thumbDrawer = (() => {
     const bx = b.getContext('2d');
     bx.imageSmoothingQuality = 'high';
     bx.drawImage(a, (OUT - cw * scale) / 2, (OUT - ch * scale) / 2, cw * scale, ch * scale);
-    const blob = await new Promise(r => b.toBlob(r, 'image/png'));
-    try {
-      await fetch(`/api/manager/thumbs/${name}`, { method: 'PUT', headers: { 'X-Manager': '1', 'Content-Type': 'image/png' }, body: blob });
-    } catch { /* shown here anyway; drawn again next time */ }
-    return b.toDataURL('image/png');
+    const url = b.toDataURL('image/png');
+    // Stored in the background: the tile shows it at once.
+    b.toBlob(blob => {
+      if (blob) fetch(`/api/manager/thumbs/${name}`, { method: 'PUT', headers: { 'X-Manager': '1', 'Content-Type': 'image/png' }, body: blob }).catch(() => { /* drawn again next time */ });
+    }, 'image/png');
+    return url;
   }
 
   return {

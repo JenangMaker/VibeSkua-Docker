@@ -684,3 +684,8 @@ button.ms-arrow::after { content: ''; position: absolute; left: 50%; top: 50%; w
 .preview-tile .preview-tag { font-size: 10px; padding: 0 5px; }
 /* The hidden viewer that draws them: rendered (a hidden element would not be) but off the page. */
 .thumb-player { position: fixed; left: -10000px; top: 0; width: 715px; height: 455px; pointer-events: none; }
+/* Long names wrap inside their tile instead of widening the grid. */
+.preview-items.thumbs { overflow-x: hidden; }
+.preview-items.thumbs li { min-width: 0; }
+.preview-tile { box-sizing: border-box; min-width: 0; }
+.preview-tile .tile-name { width: 100%; white-space: normal; }
