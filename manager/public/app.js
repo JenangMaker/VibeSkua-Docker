@@ -1546,7 +1546,7 @@ function multiSelect({ options, values, placeholder = 'All', label = '', onChang
   let active = 0;
   const input = h('input', { type: 'text', class: 'ms-input', 'aria-label': label, autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'false', 'aria-autocomplete': 'list' });
   const chips = h('span', { class: 'ms-chips' });
-  const clear = h('button', { type: 'button', class: 'ms-icon ms-clear', title: 'Clear', 'aria-label': `Clear ${label}` }, '×');
+  const clear = h('button', { type: 'button', class: 'ms-icon ms-clear', title: 'Clear', 'aria-label': `Clear ${label}` });
   const arrow = h('button', { type: 'button', class: 'ms-icon ms-arrow', tabindex: '-1', 'aria-label': `Show ${label}` });
   const menu = h('ul', { class: 'ms-menu', role: 'listbox', popover: 'manual' });
   const box = h('div', { class: 'ms' }, chips, input, h('span', { class: 'ms-tools' }, clear, h('span', { class: 'ms-sep' }), arrow));
@@ -1557,7 +1557,7 @@ function multiSelect({ options, values, placeholder = 'All', label = '', onChang
   const remove = v => { const i = picked.indexOf(v); if (i >= 0) { picked.splice(i, 1); changed(); } };
   function drawChips() {
     chips.replaceChildren(...picked.map(v => {
-      const x = h('button', { type: 'button', class: 'ms-x', tabindex: '-1', 'aria-label': `Remove ${v}` }, '×');
+      const x = h('button', { type: 'button', class: 'ms-x', tabindex: '-1', 'aria-label': `Remove ${v}` });
       x.addEventListener('mousedown', e => { e.preventDefault(); e.stopPropagation(); remove(v); });
       return h('span', { class: 'ms-chip' }, h('span', { text: v }), x);
     }));
