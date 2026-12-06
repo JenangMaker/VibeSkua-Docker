@@ -556,6 +556,7 @@ dialog[open]:has(.sopts) > .dlg > .sopts { flex: 0 1 auto; min-height: 120px; di
 .toast.bad { border-left-color: var(--bad); }
 
 @media (max-width: 640px) {
+  .bank-head .ms { flex: 1 1 100%; }
   .topbar, .tabsbar, .content { padding-left: 16px; padding-right: 16px; }
   .res-summary { display: none; }
   .cards { grid-template-columns: 1fr; }
@@ -621,3 +622,29 @@ dialog.preview-dialog:has(.wide) { width: min(1400px, calc(100vw - 32px)); }
 .preview-item:hover, .preview-item:focus-visible { background: var(--panel-2); }
 .preview-item.on { box-shadow: inset 3px 0 0 var(--accent); }
 .preview-slot { width: 56px; flex: none; font-size: 12px; }
+
+/* Multi-select (multiSelect() in app.js): chips in a box like an input, a clear x and a
+   chevron on the right, the menu as a popover under (or above) the box. */
+.ms { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; min-width: 200px; max-width: 100%; min-height: 36px; padding: 3px 4px 3px 6px; border: 1px solid var(--border); border-radius: 3px; background: var(--panel); cursor: text; box-sizing: border-box; }
+.ms.open, .ms:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.bank-head .ms { flex: 0 1 340px; }
+.ms-chips { display: contents; }
+.ms-chip { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; padding: 1px 2px 1px 7px; border-radius: 3px; background: var(--panel-2); border: 1px solid var(--border); font-size: 13px; line-height: 20px; }
+.ms-chip > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+button.ms-x { border: 0; background: transparent; padding: 0 5px; border-radius: 2px; font-size: 15px; line-height: 18px; color: var(--muted); font-weight: 700; }
+button.ms-x:hover:not(:disabled) { background: color-mix(in srgb, var(--bad) 22%, transparent); color: var(--bad); }
+input.ms-input { flex: 1 0 60px; width: 60px; min-width: 60px; border: 0; padding: 4px 2px; background: transparent; outline: none; box-shadow: none; }
+input.ms-input:focus-visible { outline: none; }
+.ms-tools { display: flex; align-items: center; align-self: stretch; margin-left: auto; }
+button.ms-icon { border: 0; background: transparent; color: var(--muted); padding: 0 7px; align-self: stretch; font-size: 18px; line-height: 1; }
+button.ms-icon:hover:not(:disabled) { background: transparent; color: var(--text); }
+.ms-clear[hidden] { display: none; }
+.ms-sep { width: 1px; align-self: stretch; margin: 4px 0; background: var(--border); }
+button.ms-arrow { width: 30px; position: relative; }
+button.ms-arrow::after { content: ''; position: absolute; left: 50%; top: 50%; width: 7px; height: 7px; border: solid currentColor; border-width: 0 2px 2px 0; transform: translate(-50%, -70%) rotate(45deg); }
+.ms.open button.ms-arrow::after { transform: translate(-50%, -25%) rotate(-135deg); }
+.ms-menu { position: fixed; inset: auto; margin: 0; padding: 4px 0; list-style: none; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--border); border-radius: 4px; background: var(--panel); color: var(--text); box-shadow: 0 10px 30px rgba(0, 0, 0, .3); z-index: 2000; box-sizing: border-box; }
+.ms-menu.ms-fixed { display: block; }
+.ms-menu li { padding: 8px 12px; cursor: pointer; font-size: 14px; }
+.ms-menu li.active { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.ms-menu li.ms-none { color: var(--muted); cursor: default; text-align: center; }

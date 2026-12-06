@@ -1537,6 +1537,108 @@ async function equipInventoryItem(item, equip) {
 }
 
 // ---- Bank tab (GET /bank, POST /bank/move: VibeSkua after 1.3.0) ------------------
+// A multi-select box: the picked values show as chips with an x, typing filters
+// the menu, Enter or a click adds the highlighted value, Backspace in an empty
+// box removes the last chip, Esc closes. The menu is a popover, so it shows on
+// top of the dialog instead of being clipped by (or scrolling) the dialog body.
+function multiSelect({ options, values, placeholder = 'All', label = '', onChange }) {
+  const picked = values.filter(v => options.includes(v));
+  let active = 0;
+  const input = h('input', { type: 'text', class: 'ms-input', 'aria-label': label, autocomplete: 'off', spellcheck: 'false', role: 'combobox', 'aria-expanded': 'false', 'aria-autocomplete': 'list' });
+  const chips = h('span', { class: 'ms-chips' });
+  const clear = h('button', { type: 'button', class: 'ms-icon ms-clear', title: 'Clear', 'aria-label': `Clear ${label}` }, '×');
+  const arrow = h('button', { type: 'button', class: 'ms-icon ms-arrow', tabindex: '-1', 'aria-label': `Show ${label}` });
+  const menu = h('ul', { class: 'ms-menu', role: 'listbox', popover: 'manual' });
+  const box = h('div', { class: 'ms' }, chips, input, h('span', { class: 'ms-tools' }, clear, h('span', { class: 'ms-sep' }), arrow));
+  const isOpen = () => box.classList.contains('open');
+  const shown = () => options.filter(o => !picked.includes(o) && o.toLowerCase().includes(input.value.trim().toLowerCase()));
+  const changed = () => { drawChips(); if (isOpen()) drawMenu(); onChange([...picked]); };
+  const add = v => { if (v && !picked.includes(v)) { picked.push(v); input.value = ''; changed(); } };
+  const remove = v => { const i = picked.indexOf(v); if (i >= 0) { picked.splice(i, 1); changed(); } };
+  function drawChips() {
+    chips.replaceChildren(...picked.map(v => {
+      const x = h('button', { type: 'button', class: 'ms-x', tabindex: '-1', 'aria-label': `Remove ${v}` }, '×');
+      x.addEventListener('mousedown', e => { e.preventDefault(); e.stopPropagation(); remove(v); });
+      return h('span', { class: 'ms-chip' }, h('span', { text: v }), x);
+    }));
+    input.placeholder = picked.length ? '' : placeholder;
+    clear.hidden = !picked.length;
+    box.classList.toggle('has-value', picked.length > 0);
+  }
+  function place() {
+    const r = box.getBoundingClientRect();
+    const below = innerHeight - r.bottom - 8, above = r.top - 8;
+    const up = below < 180 && above > below;
+    menu.style.left = `${Math.round(r.left)}px`;
+    menu.style.width = `${Math.round(Math.max(r.width, 180))}px`;
+    menu.style.maxHeight = `${Math.round(Math.min(320, up ? above : below))}px`;
+    menu.style.top = up ? '' : `${Math.round(r.bottom + 4)}px`;
+    menu.style.bottom = up ? `${Math.round(innerHeight - r.top + 4)}px` : '';
+  }
+  function drawMenu() {
+    const list = shown();
+    active = Math.min(active, Math.max(0, list.length - 1));
+    menu.replaceChildren(...(list.length ? list.map((o, i) => {
+      const li = h('li', { role: 'option', class: i === active ? 'active' : '', text: o, 'aria-selected': 'false' });
+      li.addEventListener('mousedown', e => { e.preventDefault(); add(o); });
+      li.addEventListener('mousemove', () => { if (active !== i) { active = i; for (const [k, el] of [...menu.children].entries()) el.classList.toggle('active', k === i); } });
+      return li;
+    }) : [h('li', { class: 'ms-none', text: picked.length === options.length ? 'All picked' : 'No match' })]));
+    place();
+  }
+  const onOutside = e => { if (!box.contains(e.target) && !menu.contains(e.target)) close(); };
+  const onScroll = e => { if (!menu.contains(e.target)) place(); };
+  function open() {
+    if (isOpen()) return;
+    if (!box.isConnected) return;
+    box.classList.add('open'); input.setAttribute('aria-expanded', 'true');
+    // The menu sits next to the box in the DOM (keyboard and screen readers),
+    // shown in the top layer where popovers are supported.
+    box.after(menu);
+    try { menu.showPopover(); } catch { menu.classList.add('ms-fixed'); }
+    active = 0; drawMenu();
+    document.addEventListener('mousedown', onOutside, true);
+    addEventListener('scroll', onScroll, true); addEventListener('resize', place);
+  }
+  function close() {
+    if (!isOpen()) return;
+    box.classList.remove('open'); input.setAttribute('aria-expanded', 'false');
+    try { menu.hidePopover(); } catch { }
+    menu.remove();
+    document.removeEventListener('mousedown', onOutside, true);
+    removeEventListener('scroll', onScroll, true); removeEventListener('resize', place);
+  }
+  box.addEventListener('mousedown', e => {
+    if (e.target === clear) return;
+    if (e.target !== input) e.preventDefault();
+    input.focus();
+    if (e.target === arrow && isOpen()) close(); else open();
+  });
+  clear.addEventListener('click', () => { picked.length = 0; input.value = ''; changed(); input.focus(); });
+  input.addEventListener('input', () => { active = 0; open(); drawMenu(); });
+  input.addEventListener('blur', () => close());
+  input.addEventListener('keydown', e => {
+    const list = shown();
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!isOpen()) { open(); return; }
+      if (!list.length) return;
+      active = (active + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length;
+      drawMenu();
+      menu.children[active]?.scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Enter') {
+      if (isOpen() && list[active]) { e.preventDefault(); add(list[active]); }
+    } else if (e.key === 'Escape') {
+      // Esc closes the menu first; a second Esc reaches the dialog.
+      if (isOpen()) { e.preventDefault(); e.stopPropagation(); close(); }
+    } else if (e.key === 'Backspace' && !input.value && picked.length) {
+      remove(picked[picked.length - 1]);
+    } else if (e.key === 'Tab') close();
+  });
+  drawChips();
+  return box;
+}
+
 // The account's bank and inventory side by side. The AC and category filters
 // apply to both; each side has its own search, its own scrolling list and its
 // own selection. An item moves with its button, or several at once: tick
@@ -1547,7 +1649,7 @@ async function equipInventoryItem(item, equip) {
 // VibeSkua refuses a move while a script runs, for an equipped item, or into
 // a full side.
 let cboBank = null, cboBankPane = null, cboBankBusy = false, cboBankMoving = false;
-const bankFilter = { kind: 'all', category: '', text: { bank: '', inventory: '' } };
+const bankFilter = { kind: 'all', categories: [], text: { bank: '', inventory: '' } };
 // Ticked item ids per side, and the last row clicked (for shift ranges)
 const bankSel = { bank: new Set(), inventory: new Set() };
 const bankAnchor = { bank: null, inventory: null };
@@ -1575,7 +1677,7 @@ function renderBank() {
   const d = cboBank;
   const all = [...d.bank.items, ...d.inventory.items];
   const categories = groupOptions(all);
-  if (bankFilter.category && !categories.includes(bankFilter.category)) bankFilter.category = '';
+  bankFilter.categories = bankFilter.categories.filter(c => categories.includes(c));
   // A ticked item that moved or went away is no longer ticked.
   for (const side of ['bank', 'inventory']) {
     const ids = new Set(d[side].items.filter(i => !i.equipped).map(i => i.id));
@@ -1588,9 +1690,8 @@ function renderBank() {
   const kind = h('select', { 'aria-label': 'AC or not' },
     [['all', 'AC and non-AC'], ['ac', 'AC only'], ['nonac', 'Non-AC only']].map(([v, text]) => h('option', { value: v, text })));
   kind.value = bankFilter.kind;
-  const category = h('select', { 'aria-label': 'Category' },
-    h('option', { value: '', text: 'All categories' }), categories.map(c => h('option', { value: c, text: c })));
-  category.value = bankFilter.category;
+  const category = multiSelect({ options: categories, values: bankFilter.categories, placeholder: 'All categories', label: 'Categories',
+    onChange: v => { bankFilter.categories = v; relistBoth(); } });
   const reload = h('button', { type: 'button', class: 'small', title: 'Read the bank from the game again' }, 'Reload');
   reload.addEventListener('click', () => loadBank(true));
 
@@ -1599,7 +1700,7 @@ function renderBank() {
     if (text && !item.name.toLowerCase().includes(text)) return false;
     if (bankFilter.kind === 'ac' && !item.ac) return false;
     if (bankFilter.kind === 'nonac' && item.ac) return false;
-    return !bankFilter.category || itemGroup(item) === bankFilter.category;
+    return !bankFilter.categories.length || bankFilter.categories.includes(itemGroup(item));
   };
   // Why nothing more can go to that side now ('' when there is room), and how
   // many of these items would fit: the inventory needs a slot for each, the
@@ -1716,9 +1817,8 @@ function renderBank() {
   const cols = h('div', { class: 'bank-cols' },
     column('Bank', 'bank', 'inventory', ', AC items take none'),
     column('Inventory', 'inventory', 'bank', ''));
-  const relistBoth = () => { for (const f of column.relists) f(); };
+  function relistBoth() { for (const f of column.relists) f(); }
   kind.addEventListener('change', () => { bankFilter.kind = kind.value; relistBoth(); });
-  category.addEventListener('change', () => { bankFilter.category = category.value; relistBoth(); });
 
   cboBankPane.replaceChildren(
     h('div', { class: 'bank-head' }, kind, category, reload),
