@@ -111,6 +111,7 @@ public sealed class NativeSession(IServiceProvider services, RuffleBridge bridge
                 {
                     _playing = true;
                     _idleSince = null;
+                    LoginState.ReloginAt(null);
                     CountMapChange();
                     if (RecycleDue() is { } why)
                         await Recycle(why);
@@ -126,9 +127,14 @@ public sealed class NativeSession(IServiceProvider services, RuffleBridge bridge
                 if (!idle)
                 {
                     _idleSince = null;
+                    LoginState.ReloginAt(null);
                     continue;
                 }
-                _idleSince ??= DateTime.UtcNow;
+                if (_idleSince is null)
+                {
+                    _idleSince = DateTime.UtcNow;
+                    LoginState.ReloginAt(_idleSince + ReloginGrace);
+                }
                 if (DateTime.UtcNow - _idleSince < ReloginGrace)
                     continue;
                 Console.WriteLine("[session] Skua did not log back in; logging in");
@@ -151,13 +157,17 @@ public sealed class NativeSession(IServiceProvider services, RuffleBridge bridge
         {
             if (AccountStore.CredentialsFor(SkuaRuntime.Instance + 1) is not { } creds)
                 return;
+            LoginState.Begin(reason is null ? "auto-login" : "relogin");
+            LoginState.Step("login screen");
             for (int i = 0; i < 90 && !Has("mcLogin.ni"); i++)
                 await Task.Delay(1000);
             if (!Has("mcLogin.ni"))
             {
                 Console.Error.WriteLine("[session] auto-login: the login screen never appeared");
+                LoginState.Fail("the login screen never appeared");
                 return;
             }
+            LoginState.Step("signing in");
             Flash.CallGameFunction("login", creds.User, creds.Pass);
 
             int listed = 0;
@@ -170,8 +180,10 @@ public sealed class NativeSession(IServiceProvider services, RuffleBridge bridge
             if (listed == 0)
             {
                 Console.Error.WriteLine("[session] auto-login: no server list - wrong credentials?");
+                LoginState.Fail("no server list - wrong credentials?");
                 return;
             }
+            LoginState.Step("server select");
             await Task.Delay(1000);
 
             string? server = null;
@@ -192,17 +204,21 @@ public sealed class NativeSession(IServiceProvider services, RuffleBridge bridge
             if (server is null)
             {
                 Console.Error.WriteLine("[session] auto-login: could not pick a server");
+                LoginState.Fail("could not pick a server");
                 return;
             }
 
+            LoginState.Step("joining server");
             for (int i = 0; i < 60 && !InGame(); i++)
                 await Task.Delay(1000);
             if (!InGame())
             {
                 Console.Error.WriteLine($"[session] auto-login: {server} did not let us in");
+                LoginState.Fail($"{server} did not let us in");
                 return;
             }
             Console.WriteLine($"[session] auto-login: in on {server}");
+            LoginState.End();
             _playing = true;
             if (_return is { } back)
             {
@@ -218,6 +234,7 @@ public sealed class NativeSession(IServiceProvider services, RuffleBridge bridge
         catch (Exception e)
         {
             Console.Error.WriteLine($"[session] auto-login failed: {e.Message}");
+            LoginState.Fail(e.Message);
         }
         finally
         {

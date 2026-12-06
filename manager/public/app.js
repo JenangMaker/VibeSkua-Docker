@@ -514,6 +514,23 @@ function makeCard(n) {
   return { el, r, running: false };
 }
 
+// The badge of a tab on its way into the game, from /status's login (LoginState
+// in Skua.Linux): the stage and how long it has been there, a relogin countdown,
+// or why the last login gave up. The hover text says who logs the tab in.
+function loginPill(l) {
+  const ago = n => (n < 60 ? `${n} s` : `${Math.floor(n / 60)} min`);
+  const title = [
+    l.by ? `Logging in: ${l.by}` : '',
+    l.error ? `Last login failed ${ago(l.errorAgo || 0)} ago: ${l.error}` : '',
+  ].filter(Boolean).join('. ');
+  const idle = !l.by && (l.stage === 'login screen' || l.stage === 'game loading');
+  if (idle && l.reloginIn != null) return [`Logged out, relogin in ${l.reloginIn} s`, 'warn', title];
+  if (idle && l.error && l.stage === 'login screen') return [`Login failed: ${l.error}`, 'bad', title];
+  if (idle && l.stage === 'login screen') return ['Logged out', 'warn', title];
+  if (idle) return [`Game loading (${ago(l.seconds)})`, 'warn', title];
+  return [`Logging in: ${l.stage} (${ago(l.seconds)})`, 'warn', title];
+}
+
 function updateCard(card, tab, status) {
   const { r } = card;
   const game = status?.game;
@@ -531,11 +548,13 @@ function updateCard(card, tab, status) {
   if (tab.running && status === undefined) pill = ['Loading...', 'warn'];
   else if (tab.running && !status) pill = ['Starting', 'warn'];
   else if (status && !status.bridgeConnected) pill = ['Game not connected', 'warn'];
+  else if (status?.login && tab.account) pill = loginPill(status.login);
   else if (game && !game.loggedIn) pill = [tab.account ? 'Logged out' : 'No account', 'warn'];
   else if (game?.loggedIn) pill = script?.running ? ['Running script', 'ok'] : ['Logged in', 'ok'];
   if (status?.throttle?.headless) pill[0] += ' (headless)';
   r.pill.textContent = pill[0];
   r.pill.className = `pill ${pill[1]}`;
+  r.pill.title = pill[2] || '';
   // A message box open in the tab (a script's report or question): the badge opens it here.
   const dialogs = status?.dialogs || [];
   r.dialogBadge.hidden = !dialogs.length;

@@ -166,7 +166,7 @@ public sealed partial class HostApi(IServiceProvider services, ScriptSync script
         };
     }
 
-    private sealed record GameRead(bool BridgeConnected, object? Game, object? Stats, object? Combat, object? Quests, object? Equipment)
+    private sealed record GameRead(bool BridgeConnected, object? Game, object? Stats, object? Combat, object? Quests, object? Equipment, object? Login = null)
     {
         public DateTime At { get; } = DateTime.UtcNow;
     }
@@ -206,6 +206,7 @@ public sealed partial class HostApi(IServiceProvider services, ScriptSync script
             instance = SkuaRuntime.Instance,
             bridgeConnected = read.BridgeConnected,
             game = read.Game,
+            login = read.Login,
             gameAgeMs = detail ? (long)(DateTime.UtcNow - read.At).TotalMilliseconds : (long?)null,
             stats = read.Stats,
             combat = read.Combat,
@@ -243,13 +244,17 @@ public sealed partial class HostApi(IServiceProvider services, ScriptSync script
     {
         var bridge = services.GetRequiredService<RuffleBridge>();
         object? game = null, stats = null, combat = null, quests = null, equipment = null;
+        var flash = services.GetRequiredService<IFlashUtil>();
+        object? login = bridge.IsConnected ? null : LoginState.Read(flash, false, false);
         if (bridge.IsConnected)
         {
             var bot = services.GetRequiredService<IScriptInterface>();
             var player = bot.Player;
             bool loggedIn = player.LoggedIn;
+            // Where a logged-out tab is on its way in (LoginState); null in the game.
+            login = LoginState.Read(flash, true, loggedIn);
             if (brief)
-                return new GameRead(true, new { loggedIn, player = loggedIn ? player.Username : null, streamer = bot.Options.StreamerMode }, null, null, null, null);
+                return new GameRead(true, new { loggedIn, player = loggedIn ? player.Username : null, streamer = bot.Options.StreamerMode }, null, null, null, null, login);
             // The room number, from the area name ("battleon-9721"), which
             // Streamer Mode does not rewrite.
             string? room = null;
@@ -304,7 +309,7 @@ public sealed partial class HostApi(IServiceProvider services, ScriptSync script
                 }
             }
         }
-        return new GameRead(bridge.IsConnected, game, stats, combat, quests, equipment);
+        return new GameRead(bridge.IsConnected, game, stats, combat, quests, equipment, login);
     }
 
     /// <summary>

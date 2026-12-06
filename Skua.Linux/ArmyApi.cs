@@ -59,7 +59,13 @@ public sealed partial class HostApi
             {
                 var options = Get<IScriptOption>();
                 string server = string.IsNullOrWhiteSpace(options.ReloginServer) ? "Twilly" : options.ReloginServer!;
+                // Skua logs in; LoginState reads the steps from the game.
+                LoginState.Begin("Log in button");
                 bool ok = await Task.Run(() => Get<IScriptServers>().Relogin(server));
+                if (ok)
+                    LoginState.End();
+                else
+                    LoginState.Fail($"Skua could not log in to {server}");
                 return new { login = ok, server };
             }
             case "logout":
