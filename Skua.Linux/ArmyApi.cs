@@ -12,7 +12,7 @@ namespace Skua.Linux;
 /// (Skua.App.Avalonia/TabHost.cs), as Skua.App.WPF's TabbedHostWindow did
 /// with window messages to EmbeddedMainWindow. Each does the same as there.
 ///
-///   login                      relogin (Options > Relogin server, else Twilly)
+///   login                      relogin (Options > Relogin server, else Twilly); answers at once, /status shows progress
 ///   logout
 ///   jump?map=&amp;cell=            join map (or jump in this one); cell may be "Cell,Pad"
 ///   goto?player=               go to a player
@@ -40,6 +40,9 @@ public sealed partial class HostApi
 
     private T Get<T>() where T : notnull => services.GetRequiredService<T>();
 
+    // 1 while the Log in button's login runs (one at a time).
+    private int _armyLogin;
+
     private Dictionary<string, bool> ArmyOptionValues()
     {
         var options = Get<IScriptOption>();
@@ -59,14 +62,32 @@ public sealed partial class HostApi
             {
                 var options = Get<IScriptOption>();
                 string server = string.IsNullOrWhiteSpace(options.ReloginServer) ? "Twilly" : options.ReloginServer!;
-                // Skua logs in; LoginState reads the steps from the game.
+                // Skua logs in, in the background: the answer comes at once instead of after
+                // the whole login (30-60 s), and /status's login (LoginState, read from the
+                // game) shows how far it got. One at a time: a second press while it runs
+                // only says so.
+                if (Interlocked.Exchange(ref _armyLogin, 1) == 1)
+                    return new { login = "running", server };
                 LoginState.Begin("Log in button");
-                bool ok = await Task.Run(() => Get<IScriptServers>().Relogin(server));
-                if (ok)
-                    LoginState.End();
-                else
-                    LoginState.Fail($"Skua could not log in to {server}");
-                return new { login = ok, server };
+                _ = Task.Run(() =>
+                {
+                    try
+                    {
+                        if (Get<IScriptServers>().Relogin(server))
+                            LoginState.End();
+                        else
+                            LoginState.Fail($"Skua could not log in to {server}");
+                    }
+                    catch (Exception e)
+                    {
+                        LoginState.Fail(e.Message);
+                    }
+                    finally
+                    {
+                        Volatile.Write(ref _armyLogin, 0);
+                    }
+                });
+                return new { login = "started", server };
             }
             case "logout":
                 Get<IScriptServers>().Logout();
