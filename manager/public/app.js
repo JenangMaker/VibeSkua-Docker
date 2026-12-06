@@ -2283,18 +2283,20 @@ function openPreview(n) {
   win.cosmetics = h('input', { type: 'checkbox', checked: true });
   win.cosmeticsLabel = h('label', { class: 'check', title: "Give the viewer the cosmetics worn over the real gear: it starts with them, and its Cosmetics button switches to the real gear and back. Off: the real gear only.", hidden: true }, win.cosmetics, ' Cosmetics');
   for (const c of [win.helm, win.cape, win.pet, win.cosmetics]) c.addEventListener('change', () => drawPreviewSoon(win));
-  win.filter = h('select', { 'aria-label': 'Slot' }, h('option', { value: '', text: 'All slots' }), ...PREVIEW_SLOTS.map(([k, label]) => h('option', { value: k, text: label })));
+  // Slots to show (none picked: all), as in the bank's category filter.
+  win.slotPick = [];
+  const slotKey = Object.fromEntries(PREVIEW_SLOTS.map(([k, label]) => [label, k]));
+  win.filter = multiSelect({ options: PREVIEW_SLOTS.map(([, label]) => label), values: [], placeholder: 'All slots', label: 'Slots',
+    onChange: v => { win.slotPick = v.map(label => slotKey[label]); renderPreviewItems(win); } });
   win.search = h('input', { type: 'search', placeholder: 'Search items', 'aria-label': 'Search items' });
   win.list = h('ul', { class: 'preview-items' });
-  for (const el of [win.filter, win.search]) el.addEventListener('input', () => renderPreviewItems(win));
-  // The item list as rows or as a grid of pictures (remembered in this browser).
+  win.search.addEventListener('input', () => renderPreviewItems(win));
+  // The item list as rows (each time the preview opens) or as a grid of pictures.
   win.view = 'list';
-  try { if (localStorage.getItem('vsm-preview-view') === 'thumbs') win.view = 'thumbs'; } catch { /* private window */ }
   const viewBtn = (mode, label, title) => {
     const b = h('button', { type: 'button', class: 'small seg', 'aria-pressed': String(win.view === mode), title }, label);
     b.addEventListener('click', () => {
       win.view = mode;
-      try { localStorage.setItem('vsm-preview-view', mode); } catch { /* private window */ }
       for (const x of b.parentElement.children) x.setAttribute('aria-pressed', String(x === b));
       renderPreviewItems(win);
     });
@@ -2434,11 +2436,11 @@ function renderPreviewSlots(win) {
 }
 
 function renderPreviewItems(win) {
-  const slot = win.filter.value;
+  const slots = win.slotPick;
   const words = win.search.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const order = Object.fromEntries(PREVIEW_SLOTS.map(([k], i) => [k, i]));
   const shown = win.items
-    .filter(i => (!slot || i.art.group === slot) && words.every(w => i.name.toLowerCase().includes(w)))
+    .filter(i => (!slots.length || slots.includes(i.art.group)) && words.every(w => i.name.toLowerCase().includes(w)))
     .sort((a, b) => order[a.art.group] - order[b.art.group] || a.name.localeCompare(b.name));
   const label = Object.fromEntries(PREVIEW_SLOTS);
   const max = 300;

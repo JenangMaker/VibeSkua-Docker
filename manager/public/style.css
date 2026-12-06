@@ -689,3 +689,4 @@ button.ms-arrow::after { content: ''; position: absolute; left: 50%; top: 50%; w
 .preview-items.thumbs li { min-width: 0; }
 .preview-tile { box-sizing: border-box; min-width: 0; }
 .preview-tile .tile-name { width: 100%; white-space: normal; }
+.preview-tools .ms { flex: 0 1 260px; }
