@@ -573,14 +573,17 @@ function updateCard(card, tab, status) {
   // slots are left (drops and quest items need room) and when it is full.
   const bag = loggedIn && game.bag?.slots ? game.bag : null;
   // Misc items (most "Item" and "Quest Item" entries, game.bag.misc) have
-  // their own pool since the Game4000 client; the fuller pool sets the mark.
+  // their own pool since the Game4000 client; each pool is marked on its own.
   const free = bag ? bag.slots - bag.used : null;
   const misc = bag?.misc?.slots ? bag.misc : null;
   const miscFree = misc ? misc.slots - misc.used : null;
-  const least = misc ? Math.min(free, miscFree) : free;
   const left = n => (n <= 0 ? 'full' : `${n} free`);
-  r.bag.textContent = !bag ? '-' : misc ? `bag ${bag.used}/${bag.slots}, misc ${misc.used}/${misc.slots}` : `${bag.used}/${bag.slots} (${left(free)})`;
-  r.bag.className = least === null ? '' : least <= 0 ? 'bag-full' : least <= 5 ? 'bag-low' : '';
+  const mark = n => (n <= 0 ? 'bag-full' : n <= 5 ? 'bag-low' : '');
+  if (!bag) r.bag.textContent = '-';
+  else if (!misc) r.bag.replaceChildren(h('span', { class: mark(free), text: `${bag.used}/${bag.slots} (${left(free)})` }));
+  else r.bag.replaceChildren(
+    h('span', { class: mark(free), text: `bag ${bag.used}/${bag.slots}` }), ', ',
+    h('span', { class: mark(miscFree), text: `misc ${misc.used}/${misc.slots}` }));
   r.bag.title = !bag ? '' : misc
     ? `Bag: ${left(free)}. Misc items (most "Item" and "Quest Item" entries, counted apart from the bag): ${left(miscFree)}.`
     : `${free > 0 ? free : 0} inventory slot${free === 1 ? '' : 's'} free`;
