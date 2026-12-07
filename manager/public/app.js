@@ -572,10 +572,18 @@ function updateCard(card, tab, status) {
   // Inventory space (game.bag: VibeSkua after 1.3.0): marked when 5 or fewer
   // slots are left (drops and quest items need room) and when it is full.
   const bag = loggedIn && game.bag?.slots ? game.bag : null;
+  // Misc items (most "Item" and "Quest Item" entries, game.bag.misc) have
+  // their own pool since the Game4000 client; the fuller pool sets the mark.
   const free = bag ? bag.slots - bag.used : null;
-  r.bag.textContent = bag ? `${bag.used}/${bag.slots} (${free <= 0 ? 'full' : `${free} free`})` : '-';
-  r.bag.className = free === null ? '' : free <= 0 ? 'bag-full' : free <= 5 ? 'bag-low' : '';
-  r.bag.title = bag ? `${free > 0 ? free : 0} inventory slot${free === 1 ? '' : 's'} free` : '';
+  const misc = bag?.misc?.slots ? bag.misc : null;
+  const miscFree = misc ? misc.slots - misc.used : null;
+  const least = misc ? Math.min(free, miscFree) : free;
+  const left = n => (n <= 0 ? 'full' : `${n} free`);
+  r.bag.textContent = !bag ? '-' : misc ? `bag ${bag.used}/${bag.slots}, misc ${misc.used}/${misc.slots}` : `${bag.used}/${bag.slots} (${left(free)})`;
+  r.bag.className = least === null ? '' : least <= 0 ? 'bag-full' : least <= 5 ? 'bag-low' : '';
+  r.bag.title = !bag ? '' : misc
+    ? `Bag: ${left(free)}. Misc items (most "Item" and "Quest Item" entries, counted apart from the bag): ${left(miscFree)}.`
+    : `${free > 0 ? free : 0} inventory slot${free === 1 ? '' : 's'} free`;
   r.script.textContent = script?.loaded ? `${scriptName(script.loaded)}${script.running ? ' (running)' : ' (loaded)'}` : 'none';
   r.script.title = script?.loaded || '';
   // How long the running script has run (script.startedAt: VibeSkua 2.2.0+),

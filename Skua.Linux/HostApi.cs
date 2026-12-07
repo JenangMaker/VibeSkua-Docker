@@ -291,8 +291,7 @@ public sealed partial class HostApi(IServiceProvider services, ScriptSync script
                     level = player.Level,
                     gold = player.Gold,
                     coins = player.Coins,
-                    // Inventory space: two small reads.
-                    bag = new { used = bot.Inventory.UsedSlots, slots = bot.Inventory.Slots },
+                    bag = BagState(bot),
                     className = items?.Find(i => i is { Equipped: true, Category: Skua.Core.Models.Items.ItemCategory.Class })?.Name,
                     state = player.State,
                     hasTarget = player.HasTarget,
@@ -586,5 +585,22 @@ public sealed partial class HostApi(IServiceProvider services, ScriptSync script
         int since = int.TryParse(request.QueryString["since"], out int s) ? s : 0;
         var lines = services.GetRequiredService<ILogService>().GetLogs(type);
         return new { type = type.ToString(), total = lines.Count, lines = lines.Skip(since).ToList() };
+    }
+
+    // Inventory space for /status: one read of the game's counts (skua.swf
+    // bagSlots, "bag/misc/miscMax" since the Game4000 client) and the bag size.
+    // Misc items (most "Item" and "Quest Item" entries) do not take bag slots,
+    // so they get their own count; see BankApi's PoolOf.
+    private static object BagState(IScriptInterface bot)
+    {
+        int slots = bot.Inventory.Slots;
+        try
+        {
+            var parts = (bot.Flash.Call("bagSlots")?.Trim('"') ?? "").Split('/');
+            if (parts.Length == 3 && int.TryParse(parts[0], out int bag) && int.TryParse(parts[1], out int misc) && int.TryParse(parts[2], out int miscMax))
+                return new { used = bag, slots, misc = new { used = misc, slots = miscMax } };
+        }
+        catch { }
+        return new { used = bot.Inventory.UsedSlots, slots };
     }
 }
