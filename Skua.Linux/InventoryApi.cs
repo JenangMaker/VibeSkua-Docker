@@ -215,6 +215,8 @@ public sealed partial class HostApi
         {
             slots = bot.Inventory.Slots,
             used = bot.Inventory.UsedSlots,
+            // The misc pool, counted apart from the bag (see BankApi's PoolOf).
+            misc = bot.Inventory.HasCategories ? new { slots = bot.Inventory.MiscSlots, used = bot.Inventory.MiscUsedSlots } : null,
             level = bot.Player.Level,
             member = bot.Player.IsMember,
             inCombat = bot.Player.InCombat,

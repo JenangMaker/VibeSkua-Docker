@@ -10,7 +10,8 @@ namespace Skua.Linux;
 /// The logged-in account's bank for a remote page (the web manager's Bank
 /// tab), and moving items between it and the inventory.
 ///
-///   GET  /bank              bank and inventory: slots and items. The bank
+///   GET  /bank              bank and inventory: slots (the inventory's bag
+///                           and misc pools) and items, each with its pool. The bank
 ///                           is loaded from the game (its bank window) while
 ///                           its list is empty; after that the game keeps it
 ///                           current and each GET reads it again.
@@ -86,8 +87,8 @@ public sealed partial class HostApi
             var item = bot.Bank.Items.FirstOrDefault(i => i.ID == input.Id);
             if (item is null)
                 return new { error = "that item is not in the bank" };
-            if (bot.Inventory.FreeSlots <= 0)
-                return new { error = $"the inventory is full ({bot.Inventory.UsedSlots}/{bot.Inventory.Slots})" };
+            if (InventoryFull(bot, item) is { } full)
+                return new { error = full };
             name = item.Name;
             moved = await Task.Run(() => bot.Bank.EnsureToInventory(item.ID, false));
         }
@@ -108,11 +109,41 @@ public sealed partial class HostApi
         return null;
     }
 
+    // Since the Game4000 client the inventory has pools (IScriptInventory.GetPool):
+    // "bag" (the slot count the game shows), "misc" (most "Item" and "Quest Item"
+    // entries, their own limit), and "class" and "house" (no limit here). Moving
+    // a misc item does not change the bag count. The game decides the pool; an
+    // item's pool does not change, so each is asked once per id.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<int, string> Pools = new();
+
+    private static string PoolOf(IScriptInterface bot, InventoryItem item) =>
+        Pools.GetOrAdd(item.ID, _ =>
+        {
+            try { return bot.Inventory.GetPool(item) is { Length: > 0 } p ? p : "bag"; }
+            catch { return "bag"; }
+        });
+
+    // Why the item cannot come out of the bank now (null: there is room).
+    private static string? InventoryFull(IScriptInterface bot, InventoryItem item)
+    {
+        switch (bot.Inventory.HasCategories ? PoolOf(bot, item) : "bag")
+        {
+            case "bag":
+                return bot.Inventory.FreeSlots <= 0 ? $"the inventory bag is full ({bot.Inventory.UsedSlots}/{bot.Inventory.Slots})" : null;
+            case "misc":
+                return bot.Inventory.MiscFreeSlots <= 0 ? $"the inventory's misc items are full ({bot.Inventory.MiscUsedSlots}/{bot.Inventory.MiscSlots})" : null;
+            default:
+                return null;
+        }
+    }
+
     // Each Items read asks the game, so each list is read once.
     private static object BankState(IScriptInterface bot)
     {
         var bankItems = bot.Bank.Items;
         var invItems = bot.Inventory.Items;
+        bool pools = bot.Inventory.HasCategories;
+        object BankItem(InventoryItem i) => BankItemOf(i, pools ? PoolOf(bot, i) : "bag");
         return new
         {
             bank = new
@@ -126,13 +157,15 @@ public sealed partial class HostApi
                 slots = bot.Inventory.Slots,
                 used = bot.Inventory.UsedSlots,
                 items = invItems.Select(BankItem).ToList(),
+                misc = pools ? new { slots = bot.Inventory.MiscSlots, used = bot.Inventory.MiscUsedSlots } : null,
             },
         };
     }
 
-    private static object BankItem(InventoryItem i) => new
+    private static object BankItemOf(InventoryItem i, string pool) => new
     {
         id = i.ID,
+        pool,
         name = i.Name,
         category = i.CategoryString,
         quantity = i.Quantity,

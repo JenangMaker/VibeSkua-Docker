@@ -1542,7 +1542,11 @@ function renderInventory() {
         h('h3', { text: 'Equipped and cosmetics' }),
         worn.length ? h('ul', { class: 'bank-list' }, worn.map(row)) : h('p', { class: 'muted small', text: 'Nothing equipped.' })),
       h('section', { class: 'bank-col' },
-        h('h3', {}, 'Other items ', h('span', { class: 'muted', text: `${d.used}/${d.slots} slots` })),
+        h('h3', {}, 'Other items ', h('span', {
+          class: 'muted',
+          text: d.misc ? `${d.used}/${d.slots} bag, ${d.misc.used}/${d.misc.slots} misc` : `${d.used}/${d.slots} slots`,
+          title: d.misc ? 'The game counts misc items (most "Item" and "Quest Item" entries) apart from the bag; classes count in neither' : '',
+        })),
         rest.length ? h('ul', { class: 'bank-list' }, rest.map(row)) : h('p', { class: 'muted small', text: 'Nothing matches the filters.' })));
   };
   const relist = () => cboInvPane.querySelector('.bank-cols').replaceWith(lists());
@@ -1757,16 +1761,25 @@ function renderBank() {
     if (bankFilter.kind === 'nonac' && item.ac) return false;
     return !bankFilter.categories.length || bankFilter.categories.includes(itemGroup(item));
   };
-  // Why nothing more can go to that side now ('' when there is room), and how
-  // many of these items would fit: the inventory needs a slot for each, the
-  // bank only for non-AC items.
+  // Why these items cannot all go to that side now ('' when there is room).
+  // The bank needs a slot for each non-AC item. The inventory has pools (see
+  // VibeSkua's BankApi): bag items need a bag slot, misc items (most "Item"
+  // and "Quest Item" entries) a misc slot, classes and house items nothing.
   const room = (to, items) => {
-    const s = d[to];
-    const free = Math.max(0, s.slots - s.used);
-    const need = to === 'inventory' ? items.length : items.filter(i => !i.ac).length;
-    if (need <= free) return '';
-    if (to === 'inventory') return free ? `The inventory has ${free} free slot${free === 1 ? '' : 's'}` : 'The inventory is full';
-    return free ? `The bank has ${free} free slot${free === 1 ? '' : 's'} for non-AC items` : 'The bank is full (AC items still fit)';
+    const plural = n => `${n} free slot${n === 1 ? '' : 's'}`;
+    if (to === 'bank') {
+      const free = Math.max(0, d.bank.slots - d.bank.used);
+      if (items.filter(i => !i.ac).length <= free) return '';
+      return free ? `The bank has ${plural(free)} for non-AC items` : 'The bank is full (AC items still fit)';
+    }
+    const inv = d.inventory;
+    const bagFree = Math.max(0, inv.slots - inv.used);
+    if (items.filter(i => (i.pool || 'bag') === 'bag').length > bagFree) return bagFree ? `The inventory bag has ${plural(bagFree)}` : 'The inventory bag is full';
+    if (inv.misc) {
+      const miscFree = Math.max(0, inv.misc.slots - inv.misc.used);
+      if (items.filter(i => i.pool === 'misc').length > miscFree) return miscFree ? `The inventory has ${plural(miscFree)} for misc items` : 'The inventory misc items are full';
+    }
+    return '';
   };
 
   const column = (title, from, to, note) => {
@@ -1862,7 +1875,11 @@ function renderBank() {
     relist();
 
     return h('section', { class: 'bank-col' },
-      h('h3', {}, `${title} `, h('span', { class: 'muted', text: `${d[from].used}/${d[from].slots} slots${note}` })),
+      h('h3', {}, `${title} `, h('span', {
+        class: 'muted',
+        text: (d[from].misc ? `${d[from].used}/${d[from].slots} bag, ${d[from].misc.used}/${d[from].misc.slots} misc` : `${d[from].used}/${d[from].slots} slots`) + note,
+        title: d[from].misc ? 'The game counts misc items (most "Item" and "Quest Item" entries) apart from the bag; classes count in neither' : '',
+      })),
       search,
       h('div', { class: 'bank-bulk' }, h('label', { class: 'check' }, all, count), clear, move),
       scroll);
