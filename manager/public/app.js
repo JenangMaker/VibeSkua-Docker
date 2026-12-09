@@ -562,7 +562,9 @@ function updateCard(card, tab, status) {
   r.dialogBadge.title = dialogs.length ? `A message box is open in this tab: ${dialogs[0].title}` : '';
 
   const loggedIn = !!game?.loggedIn;
-  r.map.textContent = loggedIn ? `${anonMap(game.map) || '-'}${game.cell ? ` (${game.cell})` : ''}` : '-';
+  // Players in the room (game.players), this tab's own included.
+  const players = loggedIn && game.players ? ` - ${game.players} player${game.players === 1 ? '' : 's'}` : '';
+  r.map.textContent = loggedIn ? `${anonMap(game.map) || '-'}${game.cell ? ` (${game.cell})` : ''}${players}` : '-';
   // The room (game.room: VibeSkua 1.3.0+); hidden on stream, as in the logs.
   r.room.textContent = !loggedIn || !game.room ? '-' : streamer ? 'hidden' : game.room;
   r.level.textContent = loggedIn ? `${game.level ?? '-'}${game.className ? ` - ${game.className}` : ''}` : '-';

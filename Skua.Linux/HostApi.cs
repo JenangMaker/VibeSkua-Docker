@@ -273,6 +273,10 @@ public sealed partial class HostApi(IServiceProvider services, ScriptSync script
                     streamer = bot.Options.StreamerMode,
                     map = bot.Map.Name,
                     room,
+                    // Players in the room, this one included: the count the game's
+                    // own area list shows. The game does not get the room's limit
+                    // (every room is made client-side with a placeholder of 20).
+                    players = loggedIn ? bot.Map.PlayerCount : (int?)null,
                     cell = player.Cell,
                     hp = player.Health,
                 }
@@ -283,6 +287,10 @@ public sealed partial class HostApi(IServiceProvider services, ScriptSync script
                     streamer = bot.Options.StreamerMode,
                     map = bot.Map.Name,
                     room,
+                    // Players in the room, this one included: the count the game's
+                    // own area list shows. The game does not get the room's limit
+                    // (every room is made client-side with a placeholder of 20).
+                    players = loggedIn ? bot.Map.PlayerCount : (int?)null,
                     cell = player.Cell,
                     hp = player.Health,
                     maxHp = player.MaxHealth,
