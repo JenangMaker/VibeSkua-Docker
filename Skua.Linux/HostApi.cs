@@ -300,6 +300,8 @@ public sealed partial class HostApi(IServiceProvider services, ScriptSync script
                     gold = player.Gold,
                     coins = player.Coins,
                     bag = BagState(bot),
+                    // Bank space: the game keeps the count even before the bank is opened.
+                    bank = new { used = bot.Bank.UsedSlots, slots = bot.Bank.Slots },
                     className = items?.Find(i => i is { Equipped: true, Category: Skua.Core.Models.Items.ItemCategory.Class })?.Name,
                     state = player.State,
                     hasTarget = player.HasTarget,

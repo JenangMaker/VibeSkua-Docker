@@ -457,7 +457,7 @@ function makeCard(n) {
       r.pill = h('span', { class: 'pill' }),
       r.shown = h('span', { class: 'shown-badge', text: 'Shown', title: 'This tab is the one shown on the VibeSkua desktop', hidden: true }),
       r.dialogBadge = h('button', { type: 'button', class: 'dialog-badge', hidden: true, onclick: () => openMsgbox(n) }, 'Waiting for you')),
-    h('dl', { class: 'kv' }, field('map', 'Map'), field('room', 'Room'), field('level', 'Level'), field('gold', 'Gold'), field('coins', 'AC'), field('bag', 'Inventory'), field('script', 'Script'), field('elapsed', 'Running'))),
+    h('dl', { class: 'kv' }, field('map', 'Map'), field('room', 'Room'), field('level', 'Level'), field('gold', 'Gold'), field('coins', 'AC'), field('bag', 'Inventory'), field('bank', 'Bank'), field('script', 'Script'), field('elapsed', 'Running'))),
     h('div', { class: 'bars' }, bar('hp', 'HP'), bar('mp', 'MP')),
     r.fight = h('div', { class: 'fight' },
       h('div', { class: 'fight-head' }, h('span', { class: 'muted', text: 'Target' }), r.targetName = h('b'), r.targetPct = h('span', { class: 'muted' })),
@@ -589,6 +589,12 @@ function updateCard(card, tab, status) {
   r.bag.title = !bag ? '' : misc
     ? `Bag: ${left(free)}. Misc items (most "Item" and "Quest Item" entries, counted apart from the bag): ${left(miscFree)}.`
     : `${free > 0 ? free : 0} inventory slot${free === 1 ? '' : 's'} free`;
+  // Bank space (game.bank): marked like the inventory. AC items take no slot.
+  const bank = loggedIn && game.bank?.slots ? game.bank : null;
+  const bankFree = bank ? bank.slots - bank.used : null;
+  if (!bank) r.bank.textContent = '-';
+  else r.bank.replaceChildren(h('span', { class: mark(bankFree), text: `${bank.used}/${bank.slots} (${left(bankFree)})` }));
+  r.bank.title = bank ? 'Bank slots used; AC items take none' : '';
   r.script.textContent = script?.loaded ? `${scriptName(script.loaded)}${script.running ? ' (running)' : ' (loaded)'}` : 'none';
   r.script.title = script?.loaded || '';
   // How long the running script has run (script.startedAt: VibeSkua 2.2.0+),
